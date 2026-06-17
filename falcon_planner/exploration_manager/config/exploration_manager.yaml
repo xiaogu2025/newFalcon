@@ -1,0 +1,467 @@
+exploration_manager:
+  auto_start: true
+  hybrid_search_radius: 15.0
+  unknown_penalty_factor: 2.0
+
+  # Local planner refinement
+  refined_num: 7
+  refined_radius: 5.0
+  max_decay: 0.8
+  top_view_num: 15
+
+  fsm:
+    replan_thresh1: 0.05
+    replan_thresh2: 0.2
+    replan_thresh3: 3.0
+    # replan duration is dynamically adjusted based on the current computation time
+    replan_duration_fast: 0.05
+    replan_duration_default: 0.1
+    replan_duration_slow: 0.2
+
+
+  # cp_orp:
+  #   # ============================================================
+  #   # 0. 总开关
+  #   # ============================================================
+
+  #   # 是否启用 CP-ORP。
+  #   # false：完全退回原始 FALCON，不做 residual 增强和局部 yaw/位置修正。
+  #   # true ：启用 CP-ORP。
+  #   enable: true
+
+  #   # 是否启用 SOP 前 residual 增强。
+  #   # true ：允许“全局后段 residual”在 SOP 前加入候选集合。
+  #   # false：不把 residual 加入 SOP，只保留后面的局部 selected_pos 附近修正。
+  #   # 建议：做完整 CP-ORP 时 true；做消融实验时可设 false。
+  #   use_pre_sop_augment: true
+
+  #   # 是否启用探索动量。
+  #   # true ：候选 residual 会考虑当前探索方向，减少突然回头。
+  #   # false：不考虑方向连续性，可能更积极补漏，但路径更容易抖。
+  #   use_momentum: true
+
+  #   # 是否打印 CP-ORP 调试信息。
+  #   # true ：会打印 [CPORP-AUG]、[CPORP-LOCAL] 等日志，便于调试。
+  #   # false：正式跑实验建议关闭，减少终端输出开销。
+  #   log_debug: true
+
+
+  #   # ============================================================
+  #   # 1. 全局后段 residual 搜索范围
+  #   # 这一组只影响 augmentFrontiersBeforeSOP()
+  #   # 作用：决定哪些“非局部 residual”有资格进入 SOP。
+  #   # ============================================================
+
+  #   # CP 前视段数。
+  #   # 含义：从当前 CP 往后看多少段，寻找可插入的 residual。
+  #   # 调大：能发现更远的后段 residual，但计算更慢，也更可能干扰主路径。
+  #   # 调小：更稳、更快，但可能漏掉后续顺路的小残留。
+  #   # 建议：3~5；迷宫/走廊建议 3~4，开阔地图可 4~6。
+  #   cp_lookahead_num: 8
+
+  #   # 未来代价起算段。
+  #   # 含义：从 CP 的第几个后续节点开始估计“以后回来补 residual 的代价”。
+  #   # 调大：更偏向真正后期才会折返的 residual，保守。
+  #   # 调小：更早把 residual 判断为高风险，积极补漏。
+  #   # 建议：2~4。
+  #   cp_future_start: 3
+
+  #   # 每轮最多额外加入 SOP 的 residual 数量。
+  #   # 含义：一轮规划中，最多把几个全局后段 residual 加入 frontier_ids_no_tsp。
+  #   # 调大：补漏更积极，但 SOP 候选更多，规划时间和方差可能增大。
+  #   # 调小：更稳定、更快，但可能漏残留。
+  #   # 建议：1~2；不要轻易超过 3。
+  #   max_residual_add_num: 2
+
+  #   # 允许进入 SOP 重排的最小 CP 插入段编号。
+  #   # insert_step = 0：插入当前 CP 第一段，属于当前局部范围。
+  #   # insert_step = 1：仍然很近，属于短期局部范围。
+  #   # insert_step >= 2：认为是全局后段 residual，可以参与 SOP。
+  #   # 调大：更严格，只有更靠后的 residual 才能进入 SOP，局部更稳定。
+  #   # 调小：更积极，较近 residual 也能参与重排，但可能干扰局部探索。
+  #   # 建议：2；如果仍然局部频繁重排，可设 3。
+  #   min_global_reorder_step: 3
+
+
+  #   # ============================================================
+  #   # 2. 全局 residual 硬门控
+  #   # 这一组决定 residual 是否“有资格”进入 SOP。
+  #   # 注意：这些参数不控制飞行速度，只控制候选筛选。
+  #   # ============================================================
+
+  #   # residual 与 CP 前方路径的粗筛距离阈值。
+  #   # 含义：候选 residual 必须距离 CP 前方路径足够近，才认为是“顺路可插入”。
+  #   # 调大：候选更多，补漏更积极，但可能把偏离主路径的点也拉进来。
+  #   # 调小：候选更少，更稳，但可能漏掉旁边小残留。
+  #   # 建议：5~8。
+  #   d_cp_th: 8.5
+
+  #   # 当前 UAV 到 residual viewpoint 的最大可通路径代价。
+  #   # 含义：从当前位置去 residual 的真实路径代价不能超过该值。
+  #   # 调大：允许更远 residual 进入，补漏更积极，但可能绕路。
+  #   # 调小：只处理近处/可达性强的 residual，更稳。
+  #   # 建议：18~30；走廊/障碍多时偏小。
+  #   d_now_th: 13.0
+
+  #   # CP 插入额外代价阈值。
+  #   # 含义：
+  #   # insert_cost = cost(cp_k -> residual) + cost(residual -> cp_{k+1}) - cost(cp_k -> cp_{k+1})
+  #   # 越小表示越顺路。
+  #   # 调大：允许更绕一点的 residual 进入 SOP，补漏更强。
+  #   # 调小：只允许真正顺路的 residual，路径更稳。
+  #   # 建议：5~10。
+  #   insert_th: 6.5
+
+  #   # residual 小区域 size 阈值。
+  #   # 含义：frontier cluster 的点数/体素数量越小，越像残留小区域。
+  #   # 调大：更多中等大小 frontier 也会被当成 residual，补漏更积极。
+  #   # 调小：只处理很小 residual，减少误插入。
+  #   # 注意：地图分辨率变了，这个值也要重调。
+  #   # 建议：60~150。
+  #   size_th: 70.0
+
+  #   # residual 风险最低阈值。
+  #   # residual_risk 综合了：小尺寸、紧凑性、未来回来补的距离。
+  #   # 调大：更严格，只处理风险明显的小残留。
+  #   # 调小：更积极，更多 residual 进入候选，但可能方差变大。
+  #   # 建议：0.08~0.15。
+  #   residual_risk_th: 0.10
+
+
+  #   # ============================================================
+  #   # 3. 方向连续性和 yaw 稳定门控
+  #   # 这一组主要减少“突然回头 / 大角度转头 / 方差大”。
+  #   # ============================================================
+
+  #   # residual 方向与探索动量方向的最低一致性。
+  #   # 范围大致为 [-1, 1]：
+  #   # 1   ：完全同方向；
+  #   # 0   ：近似侧向；
+  #   # -1  ：完全反方向。
+  #   # 调大：更不允许回头，路径更稳定，但可能漏掉侧后方残留。
+  #   # 调小：补漏更积极，但容易折返。
+  #   # 建议：0.0 左右；如果频繁回头，可设 0.1~0.2。
+  #   min_momentum_score: 0.75
+
+  #   # residual viewpoint yaw 与当前 yaw 的最大允许差值，单位 rad。
+  #   # 1.57 rad ≈ 90°；1.3 rad ≈ 75°；0.78 rad ≈ 45°。
+  #   # 调大：允许更大角度转头，候选更多。
+  #   # 调小：yaw 更平滑，但可能错过需要转头看的区域。
+  #   # 建议：1.2~1.57。
+  #   max_yaw_jump: 1.04
+
+  #   # 探索动量平滑系数。
+  #   # momentum = alpha * old_momentum + (1-alpha) * current_direction
+  #   # 调大：方向惯性更强，更不容易突然换方向。
+  #   # 调小：方向响应更快，更灵活，但可能抖。
+  #   # 建议：0.85~0.92。
+  #   momentum_alpha: 0.90
+
+  #   # 目标切换最小时间间隔，单位秒。
+  #   # 在该时间内切换到不同 frontier 会受到 switch penalty。
+  #   # 调大：更稳定，减少频繁换目标。
+  #   # 调小：更灵活，但可能来回切换。
+  #   # 建议：1.5~2.5。
+  #   min_switch_interval: 2.5
+
+  #   # 局部 no-reorder 锁定步数。
+  #   # 目标刚发生明显切换后，后续 N 次规划不做 residual augmentation。
+  #   # 注意：只锁 augmentFrontiersBeforeSOP()，不影响 selected_pos 附近局部 yaw/位置修正。
+  #   # 调大：局部执行更稳定，方差更小，但全局 residual 响应变慢。
+  #   # 调小：更积极插入 residual，但容易临时改方向。
+  #   # 建议：1~3。
+  #   local_no_reorder_steps: 4
+
+
+  #   # ============================================================
+  #   # 4. selected_pos 附近局部小区域修正
+  #   # 这一组只影响 repairYawForNearbyResiduals()
+  #   # 作用：不改变全局 CP/SOP，只在 FALCON 已选 next_pos 附近补小残留。
+  #   # ============================================================
+
+  #   # 是否启用 selected_pos 附近局部修正。
+  #   # true ：允许在当前 next_pos 附近做小范围 next_pos/yaw 修正。
+  #   # false：不做局部修正，只保留 SOP 前全局 residual 增强。
+  #   enable_yaw_repair: true
+
+  #   # selected_pos 附近局部 residual 的搜索半径。
+  #   # 含义：只有 frontier average 或 viewpoint 距离当前 next_pos 小于该值，
+  #   # 才认为它属于当前局部探索范围。
+  #   # 调大：能补更多附近残留，但可能改变当前局部目标过多。
+  #   # 调小：更保守，只补非常近的小残留。
+  #   # 重要：这个半径不是 UAV 周围搜索半径，也不是全图搜索半径。
+  #   # 建议：2.5~3.5。
+  #   local_residual_radius: 3.5
+
+  #   # yaw 修正最大角度，单位 rad。
+  #   # 含义：如果只修 yaw，每次最多允许偏转多少。
+  #   # 调大：更容易扫到边界/角落残留，但可能出现明显转头。
+  #   # 调小：yaw 更平滑，但补边界能力弱。
+  #   # 0.65 rad ≈ 37°。
+  #   # 建议：0.5~0.8。
+  #   yaw_repair_max_delta: 1.04
+
+  #   # yaw 修正增益。
+  #   # repaired_yaw = selected_yaw + gain * yaw_diff
+  #   # 调大：更快朝 residual 转过去，补漏明显。
+  #   # 调小：转向更平滑，但可能一次扫不到。
+  #   # 建议：0.5~0.8。
+  #   yaw_repair_gain: 0.85
+
+  #   # 局部修正最低得分。
+  #   # score 综合了小尺寸、紧凑性、距离 selected_pos 近、路径代价小、yaw 变化小。
+  #   # 调大：更严格，减少误修正，方差更小。
+  #   # 调小：更积极补局部小残留，但可能过度偏移/yaw 修正。
+  #   # 建议：0.10~0.25。
+  #   yaw_repair_min_score: 0.125
+
+  #   # 局部修正的 frontier size 阈值。
+  #   # 只允许小 frontier 触发 selected_pos 附近修正。
+  #   # 调大：更多局部 frontier 可触发修正。
+  #   # 调小：只处理很小残留，减少干扰。
+  #   # 建议：80~150。
+  #   yaw_repair_size_th: 140.0
+
+
+  #   # ============================================================
+  #   # 5. 直线遮挡过滤
+  #   # 作用：避免“看起来近，但中间隔墙/unknown”的小区域被误判为局部可处理。
+  #   # ============================================================
+
+  #   # 是否启用直线遮挡过滤。
+  #   # true ：如果 selected_pos 到 residual average 中间有障碍/unknown，就不做局部修正。
+  #   # false：不检查直线遮挡，可能会误处理隔墙小区域。
+  #   # 建议：true。
+  #   use_los_filter: true
+
+  #   # 是否把 UNKNOWN 也当成遮挡。
+  #   # true ：更安全、更保守。unknown 中间隔着就不认为是当前局部可补区域。
+  #   # false：更积极，但可能把未知背后的区域误认为可直接扫到。
+  #   # 建议：true；如果候选过少再考虑 false。
+  #   los_block_unknown: true
+
+
+  #   # ============================================================
+  #   # 6. scoring 权重
+  #   # 这些权重只影响 residual 排序，不是硬约束。
+  #   # 最好先调硬门控，再调权重。
+  #   # ============================================================
+
+  #   # frontier 基础收益权重。
+  #   # 调大：更偏向较大 frontier。
+  #   # 调小：更强调 residual 风险，而不是 frontier 大小。
+  #   # 建议保持较小，避免和 FALCON 原始 gain 重复。
+  #   w_gain: 0.05
+
+  #   # residual 风险权重。
+  #   # 调大：更积极处理未来可能折返的小残留。
+  #   # 调小：更保守，减少残留插入。
+  #   # 建议：1.0~1.8。
+  #   w_residual: 1.8
+
+  #   # CP 插入代价惩罚权重。
+  #   # 调大：更不愿意为 residual 绕路。
+  #   # 调小：更愿意插入 residual，补漏更强但可能绕。
+  #   # 建议：1.0~1.5。
+  #   w_insert: 1.25
+
+  #   # 当前到 residual 路径代价惩罚权重。
+  #   # 调大：更偏向近处 residual。
+  #   # 调小：允许稍远 residual。
+  #   # 建议：0.1~0.3。
+  #   w_now: 0.20
+
+  #   # 探索动量奖励权重。
+  #   # 调大：更偏向当前探索方向，减少回头。
+  #   # 调小：补漏更灵活，但方向可能不稳。
+  #   # 建议：0.25~0.5。
+  #   w_momentum: 0.45
+
+  #   # yaw 变化惩罚权重。
+  #   # 调大：更抑制大角度转头。
+  #   # 调小：更允许转头看残留。
+  #   # 建议：0.2~0.4。
+  #   w_yaw: 0.3
+
+  #   # 短时间目标切换惩罚权重。
+  #   # 调大：更不容易频繁换目标，方差更小。
+  #   # 调小：更灵活，但可能来回切换。
+  #   # 建议：1.0~1.8。
+  #   w_switch: 1.2
+
+
+  #   # ============================================================
+  #   # 7. 排序稳定性
+  #   # ============================================================
+
+  #   # 分数稳定 margin。
+  #   # 如果两个 residual 的 total_score 差值小于该值，
+  #   # 不再敏感地按总分排序，而按 insert_step / insert_cost / frontier_id 稳定排序。
+  #   # 调大：排序更稳定，实验方差更小，但可能牺牲一点最优性。
+  #   # 调小：更敏感地选择高分 residual，但方差可能增大。
+  #   # 建议：0.10~0.25。
+  #   score_margin: 0.15
+  cp_orp:
+    # ============================================================
+    # 0. 总开关
+    # ============================================================
+    enable: true
+    use_pre_sop_augment: true
+    use_momentum: true
+    log_debug: true
+
+    # ============================================================
+    # 1. 旧创新点 1-3：全局后段 residual
+    #    这部分只处理“未来顺路但可能后期折返的小残留”
+    # ============================================================
+    cp_lookahead_num: 4
+    cp_future_start: 3
+    max_residual_add_num: 2
+    min_global_reorder_step: 2
+
+    d_cp_th: 7.0
+    d_now_th: 22.0
+    insert_th: 7.0
+    size_th: 100.0
+    residual_risk_th: 0.10
+
+    # ============================================================
+    # 2. 方向稳定与目标切换
+    # ============================================================
+    min_momentum_score: 0.0
+    max_yaw_jump: 1.3
+    momentum_alpha: 0.88
+    min_switch_interval: 2.0
+    local_no_reorder_steps: 2
+    score_margin: 0.15
+
+    # ============================================================
+    # 3. 新核心：覆盖路径锁定的 LOCAL_PATCH
+    #    遇到当前主路径附近的小残留：
+    #    锁定 global_next_pos -> 执行 local_patch_queue -> 回到 locked_resume_pos
+    # ============================================================
+    enable_local_patch: true
+
+    # patch 搜索半径：候选 residual 离当前 UAV 不能太远。
+    local_patch_radius: 3.0
+
+    # residual 到当前 UAV -> locked/global next_pos 主路径线段的最大距离。
+    # 越小越保守，越不容易偏离主路径。
+    local_patch_path_radius: 2.5
+
+    # 只处理小 residual，太大的 frontier 不作为 patch。
+    local_patch_size_th: 120.0
+
+    # 当前 UAV 到 patch target 的最大真实路径代价。
+    local_patch_d_now_th: 10.0
+
+    # 到达 patch target 的判断半径。
+    local_patch_reach_radius: 1.0
+
+    # 一次 LOCAL_PATCH 最多包含几个小目标。
+    local_patch_max_targets: 3
+
+    # LOCAL_PATCH 最多连续执行几次规划，防止死循环。
+    local_patch_max_steps: 5
+
+    # LOCAL_PATCH 最长持续时间，单位秒，防止卡在局部。
+    local_patch_max_duration: 8.0
+
+    # patch 完成/退出后，至少冷却几轮才允许再次启动 patch。
+    local_patch_cooldown_steps: 2
+
+    # 已处理 patch frontier 的黑名单时间，单位秒。
+    local_patch_blacklist_duration: 5.0
+
+    # 已处理 patch 位置的黑名单半径。
+    local_patch_blacklist_radius: 1.0
+
+    # ============================================================
+    # 4. LOCAL_PATCH 执行中的 yaw 微调
+    #    只修 yaw，不改 next_pos，防止再次扰乱 patch/主路径。
+    # ============================================================
+    enable_yaw_repair: true
+    yaw_repair_radius: 3.0
+    yaw_repair_max_delta: 0.65
+    yaw_repair_gain: 0.7
+    yaw_repair_min_score: 0.15
+    yaw_repair_size_th: 120.0
+
+    # 连续两个最终目标点 yaw 差值不超过 120 度。
+    enable_target_yaw_continuity: true
+    max_consecutive_target_yaw_diff: 2.09439510239
+
+    # ============================================================
+    # 5. 直线遮挡过滤
+    # ============================================================
+    use_los_filter: true
+    los_block_unknown: true
+
+    # ============================================================
+    # 6. 全局 residual scoring 权重
+    # ============================================================
+    w_gain: 0.05
+    w_residual: 1.4
+    w_insert: 1.2
+    w_now: 0.18
+    w_momentum: 0.35
+    w_yaw: 0.3
+    w_switch: 1.2
+
+
+
+    # ============================================================
+    # 全局主目标前向视角约束
+    # 只约束 FALCON 原始 global next_pos。
+    # 不约束 LOCAL_PATCH / RESUME_GLOBAL 的局部补丁目标。
+    # ============================================================
+
+    # 是否启用全局 next target 前向视角约束。
+    # true ：FALCON 原始 next_pos 如果在 yaw 后方或超出前向视角，会被舍弃。
+    # false：不做该约束。
+    enable_global_target_forward_constraint: true
+
+    # 前向视角总宽度，单位 rad。
+    # 2.09439510239 rad = 120°。
+    # 这里按“总 FOV 120°”处理，即当前 yaw 左右各 60°。
+    # 调小：全局目标更严格地保持在正前方，但可能频繁 replan。
+    # 调大：全局目标选择更灵活，但可能出现侧向/后向目标。
+    global_target_forward_fov: 2.09439510239
+
+    # 是否直接舍弃 yaw 后半平面的全局目标。
+    # true ：dot(front_dir, target_dir) <= 0 的目标直接舍弃。
+    # false：只根据 global_target_forward_fov 判断。
+    reject_global_target_behind_yaw: true
+    # ============================================================
+    # LOCAL_PATCH 自适应 yaw/转角机制
+    # 局部探索不使用全局前向硬约束，但使用弹性角度筛选。
+    # ============================================================
+
+    # true：启用局部 patch 自适应 yaw 策略。
+    # false：局部 patch 完全不做 yaw/转角筛选，只根据 residual/路径代价选。
+    enable_local_patch_adaptive_yaw: true
+
+    # 优先候选最大角度，单位 rad。
+    # 90° = 1.5708。
+    # 小于该角度的 patch target 进入 preferred pool。
+    local_patch_prefer_angle: 1.57079632679
+
+    # 放宽候选最大角度，单位 rad。
+    # 150° = 2.618。
+    # 90°~150° 的候选只有 residual_need 足够高时才允许进入 relaxed pool。
+    local_patch_relaxed_angle: 2.61799387799
+
+    # 绝对硬上限，单位 rad。
+    # 175° = 3.054。
+    # 超过该角度基本认为是正后方目标，直接舍弃。
+    local_patch_hard_angle: 3.05432619099
+
+    # 进入 relaxed pool 所需的最低 residual need。
+    # 调大：更不容易选择大转角 patch，局部探索更稳。
+    # 调小：更容易选择大转角 patch，局部探索更灵活。
+    local_patch_high_need_score: 0.30
+
+    # 局部 patch yaw/转角惩罚权重。
+    # 调大：更讨厌大转角，局部路径更稳。
+    # 调小：更灵活，允许更大的局部转向。
+    local_patch_yaw_penalty: 0.25
