@@ -1,70 +1,11 @@
-NAME : coverage_path.22028.tour
-COMMENT : Length = 22028
-COMMENT : Found by LKH [Keld Helsgaun] Mon Jun 29 16:12:18 2026
+NAME : coverage_path.363.tour
+COMMENT : Length = 363
+COMMENT : Found by LKH [Keld Helsgaun] Tue Jun 30 09:55:20 2026
 TYPE : TOUR
-DIMENSION : 62
+DIMENSION : 3
 TOUR_SECTION
 1
-48
-57
-56
-55
-47
-35
-36
-37
-25
-23
-22
-24
-14
-5
-6
-7
-9
-8
-10
-11
 2
 3
-4
-13
-21
-20
-12
-17
-19
-32
-30
-31
-44
-43
-29
-41
-27
-18
-16
-15
-26
-28
-42
-39
-40
-38
-49
-50
-51
-52
-45
-33
-34
-46
-53
-54
-62
-61
-60
-58
-59
 -1
 EOF

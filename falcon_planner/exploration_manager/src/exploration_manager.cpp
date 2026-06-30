@@ -2,7 +2,6 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <ros/package.h>
@@ -11,6 +10,7 @@
 
 #include "exploration_manager/exploration_manager.h"
 #include "exploration_manager/exploration_data.h"
+#include "exploration_manager/segment_exploration_planner.h"
 #include "exploration_preprocessing/frontier_finder.h"
 #include "fast_planner/planner_manager.h"
 #include "lkh_tsp_solver/lkh_interface.h"
@@ -355,251 +355,95 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
   frontier_ids = frontier_ids_no_tsp;
 
   // --------------------------------------------------------------------------
-  // PVG-FALCON: Perception-Viewpoint Graph local coverage selection.
-  //
-  // This block replaces the old idea that every local frontier must become an
-  // independent SOP node.  It builds a small local graph:
-  //   node  = candidate viewpoint of a local frontier
-  //   cover = frontiers visible from this viewpoint
-  // Then a bounded greedy set-cover selects representative source frontiers.
-  //
-  // Important design constraints:
-  //   1) no hard "unusable frontier" filtering;
-  //   2) no fallback-to-CP-center logic;
-  //   3) no target override after refineLocalTourHGrid;
-  //   4) all selected representatives still go through the original SOP and
-  //      original local refinement pipeline.
+  // SEH-FALCON V1: Segment-Exploration with Heading-aware Coverage
+  // This block replaces the local "single next frontier point" decision whenever
+  // a useful segment candidate is found. It does NOT modify FSM, replan rate,
+  // trajectory server, CP-CP TSP, or fallback logic. If no reliable segment is
+  // selected, the original FALCON SOP/refinement branch below is used unchanged.
   // --------------------------------------------------------------------------
-  if (frontier_ids.size() >= 3) {
-    std::vector<int> pvg_local_ids;
-    pvg_local_ids.reserve(frontier_ids.size());
+  bool seh_segment_planned = false;
+  if (!frontier_ids.empty()) {
+    std::vector<int> seh_frontier_ids;
+    seh_frontier_ids.reserve(frontier_ids.size());
     for (const int fid : frontier_ids) {
-      bool repeated = false;
-      for (const int kept : pvg_local_ids) {
-        if (kept == fid) {
-          repeated = true;
-          break;
-        }
-      }
-      if (!repeated) pvg_local_ids.push_back(fid);
-    }
-
-    const int pvg_view_num = std::max(1, std::min(ep_->top_view_num_, 4));
-    std::vector<std::vector<Position>> pvg_points;
-    std::vector<std::vector<double>> pvg_yaws;
-    frontier_finder_->getViewpointsInfo(pos, pvg_local_ids, pvg_view_num, ep_->max_decay_,
-                                        pvg_points, pvg_yaws);
-
-    struct PVGNode {
-      int source_frontier_id = -1;
-      Position pos = Position::Zero();
-      double yaw = 0.0;
-      double motion_cost = 0.0;
-      double yaw_delta = 0.0;
-      std::vector<std::pair<int, double>> covers;  // frontier id, visible ratio
-    };
-
-    auto pvgNormalizeYaw = [](double a) {
-      while (a > M_PI) a -= 2.0 * M_PI;
-      while (a < -M_PI) a += 2.0 * M_PI;
-      return a;
-    };
-
-    auto pvgYawDiff = [&](const double a, const double b) {
-      return fabs(pvgNormalizeYaw(a - b));
-    };
-
-    auto pvgContainsId = [](const std::vector<int> &ids, const int id) {
-      for (const int v : ids) {
-        if (v == id) return true;
-      }
-      return false;
-    };
-
-    auto pvgRemoveId = [](std::vector<int> &ids, const int id) {
-      ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
-    };
-
-    const double kPVGCoverRatioThreshold = 0.28;
-    const int kPVGMaxCoverPerViewpoint = 2;
-    const int kPVGMaxSelectedNodes = 6;
-    const double kPVGGainCapPerStep = 2.0;
-    const double kPVGCostBias = 0.50;
-    const double kPVGYawPenalty = 0.05;
-
-    std::vector<PVGNode> pvg_nodes;
-
-    if (pvg_points.size() == pvg_local_ids.size() && pvg_yaws.size() == pvg_local_ids.size()) {
-      for (int i = 0; i < static_cast<int>(pvg_local_ids.size()); ++i) {
-        const int source_fid = pvg_local_ids[i];
-        const int cand_num = std::min(pvg_view_num, static_cast<int>(pvg_points[i].size()));
-
-        for (int k = 0; k < cand_num; ++k) {
-          PVGNode node;
-          node.source_frontier_id = source_fid;
-          node.pos = pvg_points[i][k];
-          node.yaw = pvg_yaws[i][k];
-          node.yaw_delta = pvgYawDiff(yaw[0], node.yaw);
-
-          std::vector<Position> tmp_path;
-          node.motion_cost = PathCostEvaluator::computeCost(
-              pos, node.pos, yaw[0], node.yaw, vel, yaw[1], tmp_path);
-          if (!std::isfinite(node.motion_cost) || node.motion_cost > 499.0) {
-            node.motion_cost = (node.pos - pos).norm() + 0.3 * node.yaw_delta;
-          }
-
-          std::vector<std::pair<int, double>> raw_covers;
-          bool covers_source = false;
-          for (const int target_fid : pvg_local_ids) {
-            const double ratio = frontier_finder_->getFrontierVisibleRatio(
-                node.pos, node.yaw, target_fid);
-            if (ratio >= kPVGCoverRatioThreshold) {
-              raw_covers.emplace_back(target_fid, ratio);
-              if (target_fid == source_fid) covers_source = true;
-            }
-          }
-
-          // A candidate generated from a source frontier should at least represent
-          // its source.  This prevents PVG from accidentally dropping a frontier
-          // due to conservative ray casting or temporary visibility fluctuation.
-          if (!covers_source) {
-            raw_covers.emplace_back(source_fid, 0.50);
-          }
-
-          std::sort(raw_covers.begin(), raw_covers.end(),
-                    [](const std::pair<int, double> &a,
-                       const std::pair<int, double> &b) {
-                      return a.second > b.second;
-                    });
-
-          for (const auto &cv : raw_covers) {
-            if (node.covers.size() >= kPVGMaxCoverPerViewpoint) break;
-            if (!pvgContainsId(pvg_local_ids, cv.first)) continue;
-            bool repeated = false;
-            for (const auto &old_cv : node.covers) {
-              if (old_cv.first == cv.first) {
-                repeated = true;
-                break;
-              }
-            }
-            if (!repeated) node.covers.push_back(cv);
-          }
-
-          if (!node.covers.empty()) pvg_nodes.push_back(node);
-        }
+      if (std::find(seh_frontier_ids.begin(), seh_frontier_ids.end(), fid) ==
+          seh_frontier_ids.end()) {
+        seh_frontier_ids.push_back(fid);
       }
     }
 
-    std::vector<int> selected_frontier_ids;
-    std::vector<int> uncovered_frontier_ids = pvg_local_ids;
-    std::vector<bool> node_used(pvg_nodes.size(), false);
+    std::vector<std::vector<Vector3d>> seh_candidate_points;
+    std::vector<std::vector<double>> seh_candidate_yaws;
+    const int seh_view_num = std::max(1, std::min(ep_->top_view_num_, 5));
+    frontier_finder_->getViewpointsInfo(pos, seh_frontier_ids, seh_view_num, ep_->max_decay_,
+                                        seh_candidate_points, seh_candidate_yaws);
 
-    const int max_selected = std::min(kPVGMaxSelectedNodes,
-                                      std::max(1, static_cast<int>(pvg_local_ids.size())));
+    SegmentExplorationPlanner seh_planner;
+    SegmentExplorationPlanner::Params seh_params;
+    // Conservative thresholds: path segment coverage is encouraged, but global
+    // HGrid direction is still respected by a soft skeleton penalty in the planner.
+    seh_params.terminal_cover_ratio = 0.22;
+    seh_params.pass_cover_ratio = 0.16;
+    seh_params.main_gain_cap = 2.5;
+    seh_params.pass_gain_cap = 1.5;
+    seh_params.main_gain_weight = 2.8;
+    seh_params.pass_gain_weight = 1.0;
+    seh_params.motion_cost_weight = 1.0;
+    seh_params.yaw_cost_weight = 0.30;
+    seh_params.residual_penalty_weight = 0.35;
+    seh_params.min_accept_score = 0.15;
+    seh_params.segment_sample_num = 5;
+    seh_planner.setParams(seh_params);
 
-    while (!uncovered_frontier_ids.empty() &&
-           selected_frontier_ids.size() < static_cast<size_t>(max_selected)) {
-      int best_idx = -1;
-      double best_score = -std::numeric_limits<double>::infinity();
-      double best_new_gain = 0.0;
+    SegmentExplorationPlanner::Result seh_result;
+    if (seh_planner.selectBestSegment(pos, vel, yaw, seh_frontier_ids,
+                                      seh_candidate_points, seh_candidate_yaws,
+                                      next_grid_pos, frontier_finder_, seh_result)) {
+      next_pos = seh_result.terminal_pos;
+      next_yaw = seh_result.terminal_yaw;
+      seh_segment_planned = true;
 
-      for (int i = 0; i < static_cast<int>(pvg_nodes.size()); ++i) {
-        if (node_used[i]) continue;
-        const auto &node = pvg_nodes[i];
-        if (pvgContainsId(selected_frontier_ids, node.source_frontier_id)) continue;
-
-        double new_gain = 0.0;
-        for (const auto &cv : node.covers) {
-          if (pvgContainsId(uncovered_frontier_ids, cv.first)) {
-            new_gain += std::min(1.0, cv.second / kPVGCoverRatioThreshold);
-          }
-        }
-
-        // If this node covers no new frontier but its own source is still
-        // uncovered, keep a very small source-representation gain.
-        if (new_gain <= 1e-6 &&
-            pvgContainsId(uncovered_frontier_ids, node.source_frontier_id)) {
-          new_gain = 0.25;
-        }
-
-        if (new_gain <= 1e-6) continue;
-
-        const double capped_gain = std::min(kPVGGainCapPerStep, new_gain);
-        const double score = capped_gain / (kPVGCostBias + std::max(0.0, node.motion_cost))
-                             - kPVGYawPenalty * node.yaw_delta;
-
-        if (score > best_score) {
-          best_score = score;
-          best_idx = i;
-          best_new_gain = new_gain;
-        }
+      ed_->refined_ids_.clear();
+      if (seh_result.source_frontier_id >= 0) {
+        ed_->refined_ids_.push_back(seh_result.source_frontier_id);
+      }
+      ed_->unrefined_points_.clear();
+      if (seh_result.source_frontier_id >= 0 &&
+          seh_result.source_frontier_id < static_cast<int>(ed_->points_.size())) {
+        ed_->unrefined_points_.push_back(ed_->points_[seh_result.source_frontier_id]);
       }
 
-      if (best_idx < 0) break;
+      ed_->n_points_.clear();
+      ed_->n_yaws_.clear();
+      ed_->n_points_.push_back({next_pos});
+      ed_->n_yaws_.push_back({next_yaw});
 
-      node_used[best_idx] = true;
-      const auto &best_node = pvg_nodes[best_idx];
-      selected_frontier_ids.push_back(best_node.source_frontier_id);
+      ed_->refined_tour_ = {pos, next_pos};
+      ed_->refined_points_ = {next_pos};
+      ed_->refined_views_ = {next_pos + 2.0 * Vector3d(cos(next_yaw), sin(next_yaw), 0)};
 
-      // Use the selected PVG viewpoint as this representative frontier's top
-      // viewpoint for the following original SOP cost computation.  The later
-      // getViewpointsInfo/refineLocalTourHGrid call is still allowed to refine it.
-      if (best_node.source_frontier_id >= 0 &&
-          best_node.source_frontier_id < static_cast<int>(ed_->points_.size())) {
-        ed_->points_[best_node.source_frontier_id] = best_node.pos;
-        ed_->yaws_[best_node.source_frontier_id] = best_node.yaw;
-      }
+      std::vector<Vector3d> v1, v2;
+      frontier_finder_->percep_utils_->setPose(next_pos, next_yaw);
+      frontier_finder_->percep_utils_->getFOV(v1, v2);
+      ed_->refined_views1_.insert(ed_->refined_views1_.end(), v1.begin(), v1.end());
+      ed_->refined_views2_.insert(ed_->refined_views2_.end(), v2.begin(), v2.end());
 
-      for (const auto &cv : best_node.covers) {
-        pvgRemoveId(uncovered_frontier_ids, cv.first);
-      }
-
-      ROS_INFO("[ExplorationManager] PVG select source frontier %d, covers=%zu, "
-               "new_gain=%.2f, score=%.3f, motion_cost=%.2f",
-               best_node.source_frontier_id, best_node.covers.size(), best_new_gain,
-               best_score, best_node.motion_cost);
-    }
-
-    // Safety floor: if the greedy coverage becomes too aggressive on a dense
-    // cluster, keep one extra low-cost representative.  This is not a hard
-    // fallback; it only prevents over-compression of local frontiers.
-    if (pvg_local_ids.size() >= 4 && selected_frontier_ids.size() < 2 && !pvg_nodes.empty()) {
-      int best_extra = -1;
-      double best_extra_cost = std::numeric_limits<double>::infinity();
-      for (int i = 0; i < static_cast<int>(pvg_nodes.size()); ++i) {
-        const auto &node = pvg_nodes[i];
-        if (pvgContainsId(selected_frontier_ids, node.source_frontier_id)) continue;
-        if (node.motion_cost < best_extra_cost) {
-          best_extra_cost = node.motion_cost;
-          best_extra = i;
-        }
-      }
-      if (best_extra >= 0) {
-        const auto &node = pvg_nodes[best_extra];
-        selected_frontier_ids.push_back(node.source_frontier_id);
-        if (node.source_frontier_id >= 0 &&
-            node.source_frontier_id < static_cast<int>(ed_->points_.size())) {
-          ed_->points_[node.source_frontier_id] = node.pos;
-          ed_->yaws_[node.source_frontier_id] = node.yaw;
-        }
-      }
-    }
-
-    if (!selected_frontier_ids.empty() &&
-        selected_frontier_ids.size() < pvg_local_ids.size()) {
-      ROS_INFO("[ExplorationManager] PVG-FALCON local graph: before=%zu, "
-               "candidates=%zu, selected=%zu, uncovered_after=%zu",
-               pvg_local_ids.size(), pvg_nodes.size(), selected_frontier_ids.size(),
-               uncovered_frontier_ids.size());
-      frontier_ids = selected_frontier_ids;
+      std::string main_ids, pass_ids;
+      for (const int fid : seh_result.main_frontiers) main_ids += std::to_string(fid) + ", ";
+      for (const int fid : seh_result.pass_frontiers) pass_ids += std::to_string(fid) + ", ";
+      ROS_WARN("[ExplorationManager] SEH-FALCON segment selected: source=%d, score=%.2f, "
+               "motion=%.2f, yaw=%.2f, main_gain=%.2f, pass_gain=%.2f, residual=%.2f",
+               seh_result.source_frontier_id, seh_result.score, seh_result.motion_cost,
+               seh_result.yaw_delta, seh_result.main_gain, seh_result.pass_gain,
+               seh_result.residual_penalty);
+      ROS_INFO("[ExplorationManager] SEH covered main: %s", main_ids.c_str());
+      ROS_INFO("[ExplorationManager] SEH covered pass-through: %s", pass_ids.c_str());
     } else {
-      ROS_INFO("[ExplorationManager] PVG-FALCON local graph: before=%zu, candidates=%zu, "
-               "no compression applied",
-               pvg_local_ids.size(), pvg_nodes.size());
-      frontier_ids = pvg_local_ids;
+      ROS_INFO("[ExplorationManager] SEH-FALCON no reliable segment, use original SOP branch.");
     }
   }
 
+  if (!seh_segment_planned) {
   // Deploy new CP strategy with frontiers
   // TODO: insert frontier viewpoints into CP
   // CP: grid_tour2_, size = n
@@ -1285,8 +1129,7 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
     // Do refinement for the next few viewpoints in the global tour
     t1 = ros::Time::now();
 
-    int knum = ep_->refined_num_ > 0 ? min(int(frontier_ids.size()), ep_->refined_num_)
-                                      : int(frontier_ids.size());
+    int knum = min(int(frontier_ids.size()), ep_->refined_num_);
     for (int i = 0; i < knum; ++i) {
       auto tmp = ed_->points_[frontier_ids[i]];
       ed_->unrefined_points_.push_back(tmp);
@@ -1317,11 +1160,9 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
       next_yaw = refined_yaws[0];
     }
 
-    if (ed_->refined_points_.size() >= 2 && refined_yaws.size() >= 2) {
-      next_next_pos = ed_->refined_points_[1];
-      next_next_yaw = refined_yaws[1];
-      enable_next_next_pos = true;
-    }
+    next_next_pos = ed_->refined_points_[1];
+    next_next_yaw = refined_yaws[1];
+    enable_next_next_pos = true;
 
     // // HACK Code, to bypass the refinement
     // next_pos = ed_->points_[frontier_ids[0]];
@@ -1345,6 +1186,8 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
 
     double local_time = (ros::Time::now() - t1).toSec();
     ROS_INFO("[ExplorationManager] Local refine t: %.4lf", local_time);
+  }
+
   }
 
   CHECK_EQ(ed_->n_points_.size(), ed_->n_yaws_.size());

@@ -46,6 +46,7 @@ add_executable(exploration_node
   src/exploration_node.cpp 
   src/exploration_fsm.cpp
   src/exploration_manager.cpp
+  src/segment_exploration_planner.cpp
 
 )
 target_link_libraries(exploration_node 

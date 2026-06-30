@@ -430,6 +430,22 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
     double yaw_traj_length = planner_manager_->local_data_.yaw_traj_.getLength();
     double yaw_traj_duration = planner_manager_->local_data_.yaw_traj_.getTimeSum();
     double avg_yaw_vel = yaw_traj_length / yaw_traj_duration;
+
+    LOG(WARNING) << "[TRAJ_PUBLISH] traj_id=" << planner_manager_->local_data_.traj_id_
+                 << ", start_pos=(" << planner_manager_->local_data_.start_pos_.x() << ", "
+                 << planner_manager_->local_data_.start_pos_.y() << ", "
+                 << planner_manager_->local_data_.start_pos_.z() << ")"
+                 << ", end_pos=(" << planner_manager_->local_data_.end_pos_.x() << ", "
+                 << planner_manager_->local_data_.end_pos_.y() << ", "
+                 << planner_manager_->local_data_.end_pos_.z() << ")"
+                 << ", duration=" << pos_traj_duration
+                 << ", pos_len=" << pos_traj_length
+                 << ", avg_pos_vel=" << avg_pos_vel
+                 << ", yaw_len=" << yaw_traj_length
+                 << ", avg_yaw_vel=" << avg_yaw_vel
+                 << ", odom_vel=(" << fd_->odom_vel_.x() << ", " << fd_->odom_vel_.y()
+                 << ", " << fd_->odom_vel_.z() << ")";
+
     // ROS_WARN_COND(avg_vel < 0.1, "[FSM] Average velocity too low: %.2lf", avg_vel);
 
     // static bool traj_lengthened = false;
@@ -495,6 +511,56 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
     // Check whether replan is needed
     LocalTrajData *info = &planner_manager_->local_data_;
     double t_cur = (tn - info->start_time_).toSec();
+
+    {
+      // SEH-FALCON V5 state logger.
+      // Log only while EXEC_TRAJ is active. Once the FSM enters FINISH / WAIT_TRIGGER / PLAN_TRAJ,
+      // this block is not executed, so position and speed logging stops automatically.
+      static double last_exec_state_log_time = -1.0;
+      const double now_sec = tn.toSec();
+      const double kExecStateLogDt = 0.10;  // 10 Hz. Set to 0.01 if every FSM tick is required.
+
+      if (last_exec_state_log_time < 0.0 || now_sec - last_exec_state_log_time >= kExecStateLogDt) {
+        last_exec_state_log_time = now_sec;
+
+        double t_eval = t_cur;
+        if (t_eval < 0.0)
+          t_eval = 0.0;
+        if (t_eval > info->duration_)
+          t_eval = info->duration_;
+
+        Eigen::Vector3d ref_pos = info->position_traj_.evaluateDeBoorT(t_eval);
+        Eigen::Vector3d ref_vel = info->velocity_traj_.evaluateDeBoorT(t_eval);
+        Eigen::Vector3d ref_acc = info->acceleration_traj_.evaluateDeBoorT(t_eval);
+        double yaw_ref = info->yaw_traj_.evaluateDeBoorT(t_eval)[0];
+        double yaw_rate_ref = info->yawdot_traj_.evaluateDeBoorT(t_eval)[0];
+
+        Eigen::Vector3d target_pos = info->end_pos_;
+        double target_yaw = info->yaw_traj_.evaluateDeBoorT(info->duration_)[0];
+
+        LOG(WARNING) << "[SEH_STATE] ros_t=" << now_sec
+                     << ", t_cur=" << t_cur
+                     << ", duration=" << info->duration_
+                     << ", odom_pos=(" << fd_->odom_pos_.x() << ", " << fd_->odom_pos_.y()
+                     << ", " << fd_->odom_pos_.z() << ")"
+                     << ", odom_vel=(" << fd_->odom_vel_.x() << ", " << fd_->odom_vel_.y()
+                     << ", " << fd_->odom_vel_.z() << ")"
+                     << ", odom_speed=" << fd_->odom_vel_.norm()
+                     << ", ref_pos=(" << ref_pos.x() << ", " << ref_pos.y() << ", "
+                     << ref_pos.z() << ")"
+                     << ", ref_vel=(" << ref_vel.x() << ", " << ref_vel.y() << ", "
+                     << ref_vel.z() << ")"
+                     << ", ref_speed=" << ref_vel.norm()
+                     << ", ref_acc_norm=" << ref_acc.norm()
+                     << ", target_pos=(" << target_pos.x() << ", " << target_pos.y()
+                     << ", " << target_pos.z() << ")"
+                     << ", dist_to_target=" << (target_pos - fd_->odom_pos_).norm()
+                     << ", yaw_cur=" << fd_->odom_yaw_
+                     << ", yaw_ref=" << yaw_ref
+                     << ", target_yaw=" << target_yaw
+                     << ", yaw_rate_ref=" << yaw_rate_ref;
+      }
+    }
 
     // if (!fd_->go_back_) {
     bool need_replan = false;
