@@ -1,0 +1,12 @@
+NAME : coverage_path.537.tour
+COMMENT : Length = 537
+COMMENT : Found by LKH [Keld Helsgaun] Tue Jun 30 17:00:05 2026
+TYPE : TOUR
+DIMENSION : 4
+TOUR_SECTION
+1
+3
+4
+2
+-1
+EOF
