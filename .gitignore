@@ -1,0 +1,28 @@
+# ROS / catkin cache
+build/
+devel/
+install/
+logs/
+log/
+
+# ROS runtime logs
+*.log
+*.log.*
+falcon_planner/exploration_manager/log/
+falcon_planner/orp_exploration_manager/log/
+
+# large runtime files
+*.bag
+*.pcd
+
+# build products
+*.o
+*.so
+*.a
+*.pyc
+__pycache__/
+
+# editor/system
+.DS_Store
+.vscode/
+.idea/
