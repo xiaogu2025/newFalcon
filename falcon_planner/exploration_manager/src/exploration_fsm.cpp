@@ -6,9 +6,70 @@
 #include "tic_toc.h"
 #include "traj_utils/planning_visualization.h"
 
+#include <cerrno>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
+#include <sys/stat.h>
+#include <sys/types.h>
+
 using Eigen::Vector4d;
 
+namespace {
+
+// 判断目录是否已经存在。
+bool directoryExists(const std::string& path) {
+  struct stat st;
+  return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// 创建单层目录；如果目录已经存在，认为创建成功。
+bool makeDirectoryIfNeeded(const std::string& path) {
+  if (path.empty()) return false;
+  if (directoryExists(path)) return true;
+  if (::mkdir(path.c_str(), 0755) == 0) return true;
+  return errno == EEXIST && directoryExists(path);
+}
+
+// 通过编译期 __FILE__ 找到工作空间根目录。
+// 典型路径：/home/xiaogu/myproject/falcon_ws/src/FALCON-ros1-noetic/.../exploration_fsm.cpp
+// 第一个 /src/ 前面的部分就是 catkin workspace 根目录：/home/xiaogu/myproject/falcon_ws。
+std::string workspaceRootFromSourceFile() {
+  const std::string file_path = __FILE__;
+  const std::string token = "/src/";
+  const std::size_t pos = file_path.find(token);
+  if (pos == std::string::npos) {
+    return "/tmp";
+  }
+  return file_path.substr(0, pos);
+}
+
+// 生成时间戳字符串，用于每次运行建立独立日志目录，避免覆盖上次实验结果。
+std::string timestampString() {
+  std::time_t raw_time = std::time(nullptr);
+  std::tm tm_time;
+#if defined(_WIN32)
+  localtime_s(&tm_time, &raw_time);
+#else
+  localtime_r(&raw_time, &tm_time);
+#endif
+  char buffer[32];
+  std::strftime(buffer, sizeof(buffer), "%Y%m%d_%H%M%S", &tm_time);
+  return std::string(buffer);
+}
+
+}  // namespace
+
 namespace fast_planner {
+
+ExplorationFSM::~ExplorationFSM() {
+  // 析构时兜底关闭日志文件。正常 FINISH 时 closeRuntimeLogAndStopTimers() 会先关闭；这里防止程序被外部结束时文件未刷盘。
+  if (runtime_log_file_.is_open()) {
+    runtime_log_file_.flush();
+    runtime_log_file_.close();
+  }
+}
+
 void ExplorationFSM::init(ros::NodeHandle &nh) {
   fp_.reset(new FSMParam);
   fd_.reset(new FSMData);
@@ -37,6 +98,10 @@ void ExplorationFSM::init(ros::NodeHandle &nh) {
   fd_->triggered_ = false;
 
   frontier_ready_ = false;
+  finish_cleanup_done_ = false;
+  runtime_log_open_ = false;
+  runtime_log_path_.clear();
+  initRuntimeLog();
 
   /* Ros sub, pub and timer */
   exec_timer_ =
@@ -55,6 +120,9 @@ void ExplorationFSM::init(ros::NodeHandle &nh) {
 }
 
 void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
+  if (state_ == FINISH && finish_cleanup_done_) {
+    return;
+  }
   LOG(INFO) << "--------------------START OF CALLBACK--------------------";
 
   // Current time in sec
@@ -262,6 +330,8 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
       }
     }
 
+    closeRuntimeLogAndStopTimers();
+
     // if (ros::Time::now() - expl_manager_->ed_->finish_time_ > ros::Duration(5.0))
     //   transitState(RTB, "FSM");
 
@@ -430,22 +500,6 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
     double yaw_traj_length = planner_manager_->local_data_.yaw_traj_.getLength();
     double yaw_traj_duration = planner_manager_->local_data_.yaw_traj_.getTimeSum();
     double avg_yaw_vel = yaw_traj_length / yaw_traj_duration;
-
-    LOG(WARNING) << "[TRAJ_PUBLISH] traj_id=" << planner_manager_->local_data_.traj_id_
-                 << ", start_pos=(" << planner_manager_->local_data_.start_pos_.x() << ", "
-                 << planner_manager_->local_data_.start_pos_.y() << ", "
-                 << planner_manager_->local_data_.start_pos_.z() << ")"
-                 << ", end_pos=(" << planner_manager_->local_data_.end_pos_.x() << ", "
-                 << planner_manager_->local_data_.end_pos_.y() << ", "
-                 << planner_manager_->local_data_.end_pos_.z() << ")"
-                 << ", duration=" << pos_traj_duration
-                 << ", pos_len=" << pos_traj_length
-                 << ", avg_pos_vel=" << avg_pos_vel
-                 << ", yaw_len=" << yaw_traj_length
-                 << ", avg_yaw_vel=" << avg_yaw_vel
-                 << ", odom_vel=(" << fd_->odom_vel_.x() << ", " << fd_->odom_vel_.y()
-                 << ", " << fd_->odom_vel_.z() << ")";
-
     // ROS_WARN_COND(avg_vel < 0.1, "[FSM] Average velocity too low: %.2lf", avg_vel);
 
     // static bool traj_lengthened = false;
@@ -511,56 +565,6 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
     // Check whether replan is needed
     LocalTrajData *info = &planner_manager_->local_data_;
     double t_cur = (tn - info->start_time_).toSec();
-
-    {
-      // SEH-FALCON V5 state logger.
-      // Log only while EXEC_TRAJ is active. Once the FSM enters FINISH / WAIT_TRIGGER / PLAN_TRAJ,
-      // this block is not executed, so position and speed logging stops automatically.
-      static double last_exec_state_log_time = -1.0;
-      const double now_sec = tn.toSec();
-      const double kExecStateLogDt = 0.10;  // 10 Hz. Set to 0.01 if every FSM tick is required.
-
-      if (last_exec_state_log_time < 0.0 || now_sec - last_exec_state_log_time >= kExecStateLogDt) {
-        last_exec_state_log_time = now_sec;
-
-        double t_eval = t_cur;
-        if (t_eval < 0.0)
-          t_eval = 0.0;
-        if (t_eval > info->duration_)
-          t_eval = info->duration_;
-
-        Eigen::Vector3d ref_pos = info->position_traj_.evaluateDeBoorT(t_eval);
-        Eigen::Vector3d ref_vel = info->velocity_traj_.evaluateDeBoorT(t_eval);
-        Eigen::Vector3d ref_acc = info->acceleration_traj_.evaluateDeBoorT(t_eval);
-        double yaw_ref = info->yaw_traj_.evaluateDeBoorT(t_eval)[0];
-        double yaw_rate_ref = info->yawdot_traj_.evaluateDeBoorT(t_eval)[0];
-
-        Eigen::Vector3d target_pos = info->end_pos_;
-        double target_yaw = info->yaw_traj_.evaluateDeBoorT(info->duration_)[0];
-
-        LOG(WARNING) << "[SEH_STATE] ros_t=" << now_sec
-                     << ", t_cur=" << t_cur
-                     << ", duration=" << info->duration_
-                     << ", odom_pos=(" << fd_->odom_pos_.x() << ", " << fd_->odom_pos_.y()
-                     << ", " << fd_->odom_pos_.z() << ")"
-                     << ", odom_vel=(" << fd_->odom_vel_.x() << ", " << fd_->odom_vel_.y()
-                     << ", " << fd_->odom_vel_.z() << ")"
-                     << ", odom_speed=" << fd_->odom_vel_.norm()
-                     << ", ref_pos=(" << ref_pos.x() << ", " << ref_pos.y() << ", "
-                     << ref_pos.z() << ")"
-                     << ", ref_vel=(" << ref_vel.x() << ", " << ref_vel.y() << ", "
-                     << ref_vel.z() << ")"
-                     << ", ref_speed=" << ref_vel.norm()
-                     << ", ref_acc_norm=" << ref_acc.norm()
-                     << ", target_pos=(" << target_pos.x() << ", " << target_pos.y()
-                     << ", " << target_pos.z() << ")"
-                     << ", dist_to_target=" << (target_pos - fd_->odom_pos_).norm()
-                     << ", yaw_cur=" << fd_->odom_yaw_
-                     << ", yaw_ref=" << yaw_ref
-                     << ", target_yaw=" << target_yaw
-                     << ", yaw_rate_ref=" << yaw_rate_ref;
-      }
-    }
 
     // if (!fd_->go_back_) {
     bool need_replan = false;
@@ -848,6 +852,9 @@ void ExplorationFSM::clearVisMarker() {
 }
 
 void ExplorationFSM::frontierCallback(const ros::TimerEvent &e) {
+  if (state_ == FINISH || finish_cleanup_done_) {
+    return;
+  }
   static int delay = 0;
   if (++delay < 5)
     return;
@@ -919,6 +926,9 @@ void ExplorationFSM::triggerCallback(const geometry_msgs::PoseStampedPtr &msg) {
 }
 
 void ExplorationFSM::safetyCallback(const ros::TimerEvent &e) {
+  if (state_ == FINISH || finish_cleanup_done_) {
+    return;
+  }
   // Check if current pos is in occupied area
   // CHECK(planner_manager_->map_server_->getOccupancy(fd_->odom_pos_) !=
   //       voxel_mapping::OccupancyType::OCCUPIED)
@@ -959,6 +969,8 @@ void ExplorationFSM::odometryCallback(const nav_msgs::OdometryConstPtr &msg) {
     fd_->fsm_init_time_ = ros::Time::now();
   }
 
+  writeRuntimeLog(msg->header.stamp.isZero() ? ros::Time::now() : msg->header.stamp);
+
   if (state_ == INIT || state_ == WAIT_TRIGGER)
     return;
 
@@ -973,6 +985,87 @@ void ExplorationFSM::odometryCallback(const nav_msgs::OdometryConstPtr &msg) {
     expl_manager_->ed_->trajecotry_.push_back(fd_->odom_pos_);
   }
 }
+
+void ExplorationFSM::initRuntimeLog() {
+  // 日志根目录放在 catkin workspace 的 log 文件夹中。
+  // 例如源码在 ~/myproject/falcon_ws/src/... 时，日志根目录为 ~/myproject/falcon_ws/log。
+  const std::string workspace_root = workspaceRootFromSourceFile();
+  const std::string log_root = workspace_root + "/log";
+
+  // 每次运行创建一个带时间戳的独立子目录，避免 runtime_state.csv 被下一次运行覆盖。
+  const std::string run_dir = log_root + "/eowi_" + timestampString();
+
+  // 先创建 workspace/log，再创建 workspace/log/eowi_YYYYMMDD_HHMMSS。
+  if (!makeDirectoryIfNeeded(log_root) || !makeDirectoryIfNeeded(run_dir)) {
+    ROS_ERROR("[FSM] Failed to create runtime log directory: %s", run_dir.c_str());
+    runtime_log_open_ = false;
+    return;
+  }
+
+  // 最终日志文件：~/myproject/falcon_ws/log/eowi_YYYYMMDD_HHMMSS/runtime_state.csv。
+  runtime_log_path_ = run_dir + "/runtime_state.csv";
+  runtime_log_file_.open(runtime_log_path_, std::ios::out);
+  if (!runtime_log_file_.is_open()) {
+    ROS_ERROR("[FSM] Failed to open runtime log file: %s", runtime_log_path_.c_str());
+    runtime_log_open_ = false;
+    return;
+  }
+  runtime_log_open_ = true;
+  runtime_log_file_ << "ros_time,state,"
+                    << "pos_x,pos_y,pos_z,"
+                    << "vel_x,vel_y,vel_z,speed,yaw,"
+                    << "next_pos_x,next_pos_y,next_pos_z,"
+                    << "next_goal_x,next_goal_y,next_goal_z,next_yaw,"
+                    << "eowi_used,eowi_base_time,eowi_inserted_time,"
+                    << "eowi_pos_insert_count,eowi_yaw_only_count,frontier_count"
+                    << std::endl;
+  runtime_log_file_.flush();
+  ROS_INFO("[FSM] Runtime state log opened: %s", runtime_log_path_.c_str());
+}
+
+void ExplorationFSM::writeRuntimeLog(const ros::Time &stamp) {
+  // 只在日志打开、已有里程计、探索真正开始后记录。INIT/WAIT_TRIGGER 阶段目标点还没有意义。
+  if (!runtime_log_open_ || !runtime_log_file_.is_open()) return;
+  if (!fd_ || !fd_->have_odom_) return;
+  if (state_ == INIT || state_ == WAIT_TRIGGER || state_ == FINISH || finish_cleanup_done_) return;
+  if (!expl_manager_ || !expl_manager_->ed_) return;
+
+  auto ed = expl_manager_->ed_;
+  const double speed = fd_->odom_vel_.norm();
+  runtime_log_file_ << std::fixed << std::setprecision(6)
+                    << stamp.toSec() << ","
+                    << fd_->state_str_[int(state_)] << ","
+                    << fd_->odom_pos_.x() << "," << fd_->odom_pos_.y() << "," << fd_->odom_pos_.z() << ","
+                    << fd_->odom_vel_.x() << "," << fd_->odom_vel_.y() << "," << fd_->odom_vel_.z() << ","
+                    << speed << "," << fd_->odom_yaw_ << ","
+                    << ed->next_pos_.x() << "," << ed->next_pos_.y() << "," << ed->next_pos_.z() << ","
+                    << ed->next_goal_.x() << "," << ed->next_goal_.y() << "," << ed->next_goal_.z() << ","
+                    << ed->next_yaw_ << ","
+                    << (ed->eowi_used_ ? 1 : 0) << ","
+                    << ed->eowi_base_time_ << "," << ed->eowi_inserted_time_ << ","
+                    << ed->eowi_inserted_waypoints_.size() << ","
+                    << ed->eowi_yaw_only_yaws_.size() << ","
+                    << ed->frontiers_.size()
+                    << std::endl;
+}
+
+void ExplorationFSM::closeRuntimeLogAndStopTimers() {
+  // FINISH 状态只允许清理一次。否则 exec_timer_ 100Hz 会重复进入 FINISH 并持续输出。
+  if (finish_cleanup_done_) return;
+  finish_cleanup_done_ = true;
+
+  if (runtime_log_file_.is_open()) {
+    runtime_log_file_.flush();
+    runtime_log_file_.close();
+    runtime_log_open_ = false;
+    ROS_INFO("[FSM] Runtime state log closed: %s", runtime_log_path_.c_str());
+  }
+
+  frontier_timer_.stop();
+  safety_timer_.stop();
+  exec_timer_.stop();
+}
+
 
 void ExplorationFSM::transitState(EXPL_STATE new_state, string pos_call) {
   int pre_s = int(state_);

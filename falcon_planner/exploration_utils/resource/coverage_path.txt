@@ -1,10 +1,11 @@
-NAME : coverage_path.363.tour
-COMMENT : Length = 363
-COMMENT : Found by LKH [Keld Helsgaun] Tue Jun 30 09:55:20 2026
+NAME : coverage_path.50929.tour
+COMMENT : Length = 50929
+COMMENT : Found by LKH [Keld Helsgaun] Sat Jul  4 16:58:14 2026
 TYPE : TOUR
-DIMENSION : 3
+DIMENSION : 4
 TOUR_SECTION
 1
+4
 2
 3
 -1

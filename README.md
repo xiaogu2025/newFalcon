@@ -171,3 +171,51 @@ It is recommended to use the [UniQuad](https://github.com/HKUST-Aerial-Robotics/
 - [ ] Lidar sensing from [MARSIM](https://github.com/hku-mars/MARSIM)
 - [ ] Large-scale scenario (> 1e6 m^3) compatibility
 - [ ] ROS2 support
+
+
+
+
+
+
+
+
+
+
+
+
+从目标点到轨迹的转换过程
+next_pos
+  ↓
+A* search(pos, next_pos)
+  ↓
+path_next_goal_ = {p0, p1, p2, ..., pn}
+  ↓
+如果路径超过 7m，截断成 truncated_path
+  ↓
+planExplorationPositionTraj(path, vel, acc, time_lb)
+  ↓
+生成 position B-spline
+  ↓
+发布 Bspline 控制点和 knots
+  ↓
+traj_server 按时间采样
+  ↓
+发布 PositionCommand
+
+
+
+
+HGrid/TSP 先得到粗粒度的 coverage path / grid_tour2_
+↓
+根据下一块 grid / cell 找到里面的 frontier ids
+↓
+把 grid_tour2_ 上的 coverage path 节点和 frontier viewpoint 混在一起建 SOP
+↓
+SOP 排出“当前 coverage path 附近哪些 frontier 应该先访问”
+↓
+根据 SOP 输出的 frontier_ids 再做局部 viewpoint refine
+↓
+最后才得到真正要送给轨迹规划的 next_pos / next_yaw
+
+
+那把这一版已经完成的流程，步骤，实现的功能详细的解释说明下，还没有是实现的也说一下。

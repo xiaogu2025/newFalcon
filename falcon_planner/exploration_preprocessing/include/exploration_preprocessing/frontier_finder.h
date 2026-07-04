@@ -91,24 +91,6 @@ public:
   bool isFrontierCovered();
   void wrapYaw(double &yaw);
 
-  // Visibility-cost helpers used by ExplorationManager cost matrix.
-  // These functions only provide visibility information.
-  // They do not decide targets and never remove frontiers.
-  int countVisibleCellsForViewpoint(const Vector3d &view_pos, const double &view_yaw,
-                                    const int &frontier_id);
-
-  double getFrontierVisibleRatio(const Vector3d &view_pos, const double &view_yaw,
-                                 const int &frontier_id);
-
-  double getSegmentVisibleRatio(const Vector3d &start_pos, const Vector3d &end_pos,
-                                const int &frontier_id, const int &sample_num = 4);
-
-  bool isTransitYawCanCoverFrontier(const Vector3d &view_pos, const double &transit_yaw,
-                                    const int &frontier_id,
-                                    const double &visible_ratio = 0.30);
-
-
-
   shared_ptr<PerceptionUtils> percep_utils_;
   unique_ptr<RayCaster> raycaster_;
 

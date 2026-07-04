@@ -63,10 +63,41 @@ struct ExplorationData {
   vector<Vector3d> n_views1_, n_views2_;
   vector<Vector3d> refined_tour_;
 
-  Vector3d next_goal_;
+  Vector3d next_goal_ = Vector3d::Zero();
   vector<Vector3d> path_next_goal_;
-  Vector3d next_pos_;
-  double next_yaw_;
+  Vector3d next_pos_ = Vector3d::Zero();
+  double next_yaw_ = 0.0;
+
+  // ========================== EOWI 调试与可视化数据 ==========================
+  // eowi_used_：本轮局部轨迹是否真正使用 EOWI 插入点。
+  bool eowi_used_ = false;
+  // eowi_inserted_waypoints_：EOWI 最终插入到局部轨迹中的中间 waypoint，不含起点和主目标点。
+  vector<Vector3d> eowi_inserted_waypoints_;
+  // eowi_inserted_yaws_：每个 EOWI waypoint 对应的 yaw，通常朝向对应 frontier cluster。
+  vector<double> eowi_inserted_yaws_;
+  // eowi_inserted_yaw_progress_：每个 yaw 在最终 merged path 上的归一化进度，用于映射 yaw B-spline idx。
+  vector<double> eowi_inserted_yaw_progress_;
+  // eowi_inserted_cluster_ids_：每个插入点对应的 frontier cluster id，用于日志分析。
+  vector<int> eowi_inserted_cluster_ids_;
+  // eowi_yaw_only_yaws_：EOWI 判断“位置路径已经足够贴近 viewpoint”时，只插入 yaw 观察约束，不插 position waypoint。
+  vector<double> eowi_yaw_only_yaws_;
+  // eowi_yaw_only_progress_：每个 yaw-only 约束在 base_local_path 上的归一化进度，用于映射 yaw B-spline idx。
+  vector<double> eowi_yaw_only_progress_;
+  // eowi_yaw_only_cluster_ids_：每个 yaw-only 约束对应的 frontier cluster id，用于日志分析。
+  vector<int> eowi_yaw_only_cluster_ids_;
+  // eowi_merged_path_：EOWI 成功时的最终 position path；position insert 时为 current->wp->local_goal，yaw-only 时为 base_local_path。
+  vector<Vector3d> eowi_merged_path_;
+  // eowi_base_time_ / eowi_inserted_time_：插入前后估计时间，用于判断是否真的“顺路”。
+  double eowi_base_time_ = 0.0;
+  double eowi_inserted_time_ = 0.0;
+  // eowi_ellipse_boundary_：EOWI 本轮椭圆机会范围边界，用于 RViz LINE_STRIP 显示。
+  vector<Vector3d> eowi_ellipse_boundary_;
+  // eowi_kept_region_points_：通过 Step2 几何筛选保留下来的 frontier cell 采样点，用于 RViz POINTS 显示。
+  vector<Vector3d> eowi_kept_region_points_;
+  // eowi_kept_region_centers_：通过 Step2 几何筛选保留下来的 cluster center，用于 RViz SPHERE_LIST 显示。
+  vector<Vector3d> eowi_kept_region_centers_;
+  // eowi_candidate_viewpoints_：通过完整 viewpoint 评估的候选 viewpoint，用于 RViz SPHERE_LIST 显示。
+  vector<Vector3d> eowi_candidate_viewpoints_;
 
   // viewpoint planning
   // vector<Vector4d> views_;

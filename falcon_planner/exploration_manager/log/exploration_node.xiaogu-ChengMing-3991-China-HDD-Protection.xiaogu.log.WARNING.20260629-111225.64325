@@ -1,0 +1,17 @@
+Log file created at: 2026/06/29 11:12:25
+Running on machine: xiaogu-ChengMing-3991-China-HDD-Protection
+Log line format: [IWEF]mmdd hh:mm:ss.uuuuuu threadid file:line] msg
+W0629 11:12:25.338023 64325 exploration_fsm.cpp:94] [FSM] Receive odom from topic /uav_simulator/odometry
+W0629 11:12:25.338186 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.338189185 Transit state from INIT to WAIT_TRIGGER by FSM
+W0629 11:12:25.375847 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.375857376 Transit state from WAIT_TRIGGER to PLAN_TRAJ by frontierCallback
+W0629 11:12:25.429909 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.429922486 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+W0629 11:12:25.480472 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.480475296 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM
+W0629 11:12:25.715902 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.715905612 Transit state from EXEC_TRAJ to PLAN_TRAJ by FSM
+W0629 11:12:25.763542 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.763545488 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+W0629 11:12:25.869822 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.869824291 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM
+W0629 11:12:26.032950 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.032953783 Transit state from EXEC_TRAJ to PLAN_TRAJ by FSM
+W0629 11:12:26.087509 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.087513827 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+W0629 11:12:26.089793 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.089797133 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM
+W0629 11:12:26.351461 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.351465013 Transit state from EXEC_TRAJ to PLAN_TRAJ by FSM
+W0629 11:12:26.409257 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.409262396 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+W0629 11:12:26.459686 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.459691211 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM

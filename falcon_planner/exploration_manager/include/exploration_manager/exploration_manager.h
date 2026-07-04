@@ -7,7 +7,9 @@
 #include <Eigen/Eigen>
 #include <glog/logging.h>
 #include <ros/ros.h>
+#include <visualization_msgs/MarkerArray.h>
 
+#include "exploration_manager/ellipse_opportunity_waypoint_inserter.h"
 #include "exploration_preprocessing/frontier_finder.h"
 #include "exploration_preprocessing/hierarchical_grid.h"
 #include "traj_utils/planning_visualization.h"
@@ -69,6 +71,53 @@ private:
 
   shared_ptr<EDTEnvironment> edt_environment_;
   voxel_mapping::MapServer::Ptr map_server_;
+
+  // ========================== EOWI 椭圆机会 waypoint 插入模块 ==========================
+  // use_eowi_：是否启用 EOWI。默认 true，关闭时仍走公共 base_local_path 轨迹生成底座。
+  bool use_eowi_ = true;
+
+  // local_path_max_len_：保留原始 FALCON 的局部轨迹长度保护，默认 7m。
+  // 作用：目标很远时，本轮只优化前 7m；如果设为 <=0，则关闭截断并使用完整 A* path。
+  double local_path_max_len_ = 7.0;
+
+  // eowi_inserter_：EOWI 前端模块，只负责找机会 waypoint，不直接生成 B-spline。
+  std::shared_ptr<EllipseOpportunityWaypointInserter> eowi_inserter_;
+
+  // eowi_marker_pub_：直接发布 EOWI 的椭圆范围、保留区域、候选 viewpoint 和最终路径到 RViz。
+  ros::Publisher eowi_marker_pub_;
+
+  // clearEOWIVisualization：删除上一轮 EOWI RViz marker，避免旧椭圆和旧区域残留。
+  void clearEOWIVisualization();
+
+  // publishEOWIVisualization：把 EOWI 椭圆范围、Step2 保留区域、候选点和路径发布到 RViz。
+  void publishEOWIVisualization(const EllipseOpportunityWaypointInserter::Result &result,
+                                const vector<Vector3d> &base_local_path);
+
+  // searchPathWithAstar：统一封装原始 A*，避免 planTrajToView 和 EOWI 重复写 A* 搜索逻辑。
+  bool searchPathWithAstar(const Vector3d &from, const Vector3d &to, vector<Vector3d> &path,
+                           double &path_len);
+
+  // truncatePathByLength：复用原始 planTrajToView 的“最多执行前 7m”局部路径保护。
+  void truncatePathByLength(const vector<Vector3d> &path, double max_len,
+                            vector<Vector3d> &truncated_path);
+
+  // planTrajFromPathAndYawWaypoints：给定已经准备好的 A* path 和可选中间 yaw，直接调用原始 B-spline 生成函数。
+  EXPL_RESULT planTrajFromPathAndYawWaypoints(const Vector3d &pos, const Vector3d &vel,
+                                              const Vector3d &acc, const Vector3d &yaw,
+                                              const vector<Vector3d> &path,
+                                              const double &goal_yaw,
+                                              const vector<double> &inserted_yaws,
+                                              const vector<double> &inserted_yaw_progress);
+
+  // planTrajWithEOWIOrFallback：新的局部轨迹入口；EOWI 可产生 position insert 或 yaw-only，失败则复用 base_local_path。
+  EXPL_RESULT planTrajWithEOWIOrFallback(const Vector3d &pos, const Vector3d &vel,
+                                         const Vector3d &acc, const Vector3d &yaw,
+                                         const Vector3d &next_pos, const double &next_yaw);
+
+  // yaw 工具函数：将 yaw 规整到 [-pi, pi)，并计算两个 yaw 的最小差值。
+  static double normalizeYawForEOWI(double yaw);
+  static double yawDiffForEOWI(double yaw1, double yaw2);
+  static double unwrapYawNear(double yaw, double reference);
 
   vector<int> dijkstra(vector<vector<double>> &graph, int start, int end);
 

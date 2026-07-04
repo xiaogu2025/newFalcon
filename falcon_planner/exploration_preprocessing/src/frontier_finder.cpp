@@ -5,13 +5,6 @@
 #include "pathfinding/path_cost_evaluator.h"
 #include "perception_utils/perception_utils.h"
 
-
-
-#include <algorithm>
-
-
-
-
 namespace fast_planner {
 FrontierFinder::FrontierFinder(ros::NodeHandle &nh, const shared_ptr<MapServer> &map_server) {
   this->map_server_ = map_server;
@@ -56,103 +49,6 @@ FrontierFinder::FrontierFinder(ros::NodeHandle &nh, const shared_ptr<MapServer> 
 }
 
 FrontierFinder::~FrontierFinder() {}
-
-
-
-
-
-
-int FrontierFinder::countVisibleCellsForViewpoint(const Vector3d &view_pos,
-                                                  const double &view_yaw,
-                                                  const int &frontier_id) {
-  for (auto &frontier : frontiers_) {
-    if (frontier.id_ != frontier_id) continue;
-
-    if (frontier.filtered_cells_.empty()) return 0;
-
-    return countVisibleCells(view_pos, view_yaw, frontier.filtered_cells_);
-  }
-
-  return 0;
-}
-
-double FrontierFinder::getFrontierVisibleRatio(const Vector3d &view_pos,
-                                               const double &view_yaw,
-                                               const int &frontier_id) {
-  for (auto &frontier : frontiers_) {
-    if (frontier.id_ != frontier_id) continue;
-
-    const int total = static_cast<int>(frontier.filtered_cells_.size());
-    if (total <= 0) return 0.0;
-
-    const int visible = countVisibleCells(view_pos, view_yaw, frontier.filtered_cells_);
-
-    return std::max(0.0,
-                    std::min(1.0,
-                             static_cast<double>(visible) /
-                             static_cast<double>(total)));
-  }
-
-  return 0.0;
-}
-
-double FrontierFinder::getSegmentVisibleRatio(const Vector3d &start_pos,
-                                               const Vector3d &end_pos,
-                                               const int &frontier_id,
-                                               const int &sample_num) {
-  for (auto &frontier : frontiers_) {
-    if (frontier.id_ != frontier_id) continue;
-
-    const int total = static_cast<int>(frontier.filtered_cells_.size());
-    if (total <= 0) return 0.0;
-
-    Eigen::Vector3d dir = end_pos - start_pos;
-    dir.z() = 0.0;
-    if (dir.norm() < 1e-3) {
-      return getFrontierVisibleRatio(start_pos, 0.0, frontier_id);
-    }
-
-    const double path_yaw = atan2(dir.y(), dir.x());
-    const int n = std::max(1, sample_num);
-    int max_visible = 0;
-
-    for (int i = 0; i <= n; ++i) {
-      const double alpha = static_cast<double>(i) / static_cast<double>(n);
-      const Vector3d sample_pos = (1.0 - alpha) * start_pos + alpha * end_pos;
-
-      if (!map_server_->isInBox(sample_pos)) continue;
-      if (map_server_->getOccupancy(sample_pos) == voxel_mapping::OccupancyType::OCCUPIED) continue;
-      if (map_server_->getOccupancy(sample_pos) == voxel_mapping::OccupancyType::UNKNOWN) continue;
-
-      const int visible = countVisibleCells(sample_pos, path_yaw, frontier.filtered_cells_);
-      if (visible > max_visible) max_visible = visible;
-    }
-
-    return std::max(0.0,
-                    std::min(1.0,
-                             static_cast<double>(max_visible) /
-                             static_cast<double>(total)));
-  }
-
-  return 0.0;
-}
-
-bool FrontierFinder::isTransitYawCanCoverFrontier(const Vector3d &view_pos,
-                                                  const double &transit_yaw,
-                                                  const int &frontier_id,
-                                                  const double &visible_ratio) {
-  return getFrontierVisibleRatio(view_pos, transit_yaw, frontier_id) >= visible_ratio;
-}
-
-
-
-
-
-
-
-
-
-
 
 void FrontierFinder::searchFrontiers() {
   ros::Time t1 = ros::Time::now();
@@ -990,57 +886,6 @@ void FrontierFinder::sampleViewpoints(Frontier &frontier) {
 
   if (viewpoints.size() > 0 && frontier.viewpoints_.size() == 0) {
     frontier.viewpoints_ = viewpoints;
-  }
-
-  // Keep a small set of diverse side viewpoints when their visibility is close to the best one.
-  // This does not change target selection logic; it only gives refineLocalTourHGrid more safe choices,
-  // especially around concave/corner frontiers where the best-coverage view may require flying inside.
-  if (!frontier.viewpoints_.empty() && viewpoints.size() > frontier.viewpoints_.size()) {
-    const int kMaxStoredViewpoints = 8;
-    const double kMinVisibleRatioToBest = 0.65;
-    const double kMinYawSeparation = 35.0 / 180.0 * M_PI;
-    const double kMinPosSeparation = 0.60;
-
-    int best_visible = 0;
-    for (const auto &vp : viewpoints) best_visible = std::max(best_visible, vp.visib_num_);
-
-    std::vector<Viewpoint> candidates = viewpoints;
-    std::sort(candidates.begin(), candidates.end(),
-              [](const Viewpoint &v1, const Viewpoint &v2) {
-                return v1.visib_num_ > v2.visib_num_;
-              });
-
-    auto yawDiffLocal = [](double a, double b) {
-      double d = a - b;
-      while (d > M_PI) d -= 2.0 * M_PI;
-      while (d < -M_PI) d += 2.0 * M_PI;
-      return fabs(d);
-    };
-
-    for (const auto &cand : candidates) {
-      if (frontier.viewpoints_.size() >= kMaxStoredViewpoints) break;
-      if (best_visible > 0 &&
-          cand.visib_num_ < static_cast<int>(kMinVisibleRatioToBest * best_visible)) {
-        break;
-      }
-
-      bool diverse = true;
-      for (const auto &selected : frontier.viewpoints_) {
-        const double pos_dist = (cand.pos_ - selected.pos_).norm();
-        const double yaw_dist = yawDiffLocal(cand.yaw_, selected.yaw_);
-        if (pos_dist < kMinPosSeparation && yaw_dist < kMinYawSeparation) {
-          diverse = false;
-          break;
-        }
-      }
-
-      if (diverse) frontier.viewpoints_.push_back(cand);
-    }
-
-    std::sort(frontier.viewpoints_.begin(), frontier.viewpoints_.end(),
-              [](const Viewpoint &v1, const Viewpoint &v2) {
-                return v1.visib_num_ > v2.visib_num_;
-              });
   }
 }
 

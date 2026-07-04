@@ -1,0 +1,728 @@
+Log file created at: 2026/06/29 11:12:22
+Running on machine: xiaogu-ChengMing-3991-China-HDD-Protection
+Log line format: [IWEF]mmdd hh:mm:ss.uuuuuu threadid file:line] msg
+I0629 11:12:22.103245 64325 exploration_node.cpp:24] Exploration task start at 1782702742.103273729
+I0629 11:12:22.129086 64325 exploration_node.cpp:29] 
+|---------------------------------- System Info ----------------------------------|
+CPU Name: Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz
+CPU Cores: 6
+CPU Threads: 12
+CPU Frequency: 3200.000 MHz
+Memory Total: 15.3641 GB
+Memory Free: 2.89706 GB
+GPU Name: NVIDIA GeForce GT 730
+GPU Memory Total: 1.95508 GB
+GPU Memory Free: 1.92969 GB
+|---------------------------------------------------------------------------------|
+I0629 11:12:23.304494 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.304533 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 0Hz
+I0629 11:12:23.446642 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.446653 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 7.03603Hz
+I0629 11:12:23.546348 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.546360 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 8.27018Hz
+I0629 11:12:23.547209 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.547214 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 12.3617Hz
+I0629 11:12:23.556438 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.556452 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 15.8778Hz
+I0629 11:12:23.566496 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.566524 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 19.0842Hz
+I0629 11:12:23.576467 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.576478 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 22.0629Hz
+I0629 11:12:23.586571 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.586582 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 24.8179Hz
+I0629 11:12:23.596482 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.596494 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 27.4004Hz
+I0629 11:12:23.606603 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.606616 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 29.7927Hz
+I0629 11:12:23.616472 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.616485 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 32.0557Hz
+I0629 11:12:23.626453 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.626471 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 34.1675Hz
+I0629 11:12:23.636472 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.636487 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 36.149Hz
+I0629 11:12:23.646540 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.646554 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 38.0088Hz
+I0629 11:12:23.656495 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.656519 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 39.7737Hz
+I0629 11:12:23.666517 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.666533 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 41.4359Hz
+I0629 11:12:23.676503 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.676519 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 43.0117Hz
+I0629 11:12:23.686478 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.686496 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 44.5064Hz
+I0629 11:12:23.696472 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.696486 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 45.9233Hz
+I0629 11:12:23.706503 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.706516 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 47.2651Hz
+I0629 11:12:23.716473 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.716487 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 48.5484Hz
+I0629 11:12:23.726568 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.726583 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 49.7565Hz
+I0629 11:12:23.838481 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.838491 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 41.2013Hz
+I0629 11:12:23.839298 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.839303 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 43.0086Hz
+I0629 11:12:23.848568 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.848582 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 44.1133Hz
+I0629 11:12:23.858621 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.858635 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 45.1176Hz
+I0629 11:12:23.868615 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.868628 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 46.0911Hz
+I0629 11:12:23.878682 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.878696 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 47.0245Hz
+I0629 11:12:23.888576 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.888589 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 47.9402Hz
+I0629 11:12:23.898615 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.898629 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 48.8132Hz
+I0629 11:12:23.908638 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.908658 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 49.6582Hz
+I0629 11:12:23.918617 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.918629 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 50.4802Hz
+I0629 11:12:23.928607 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.928615 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 51.2748Hz
+I0629 11:12:23.938660 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.938676 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 52.0383Hz
+I0629 11:12:23.948590 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.948607 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 52.7886Hz
+I0629 11:12:23.958580 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.958593 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 53.5114Hz
+I0629 11:12:23.968601 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.968673 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 54.2052Hz
+I0629 11:12:23.978653 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.978672 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 54.8845Hz
+I0629 11:12:23.988616 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.988631 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 55.5473Hz
+I0629 11:12:23.998641 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:23.998651 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 56.186Hz
+I0629 11:12:24.008591 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.008610 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 56.8116Hz
+I0629 11:12:24.018726 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.018741 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 57.4058Hz
+I0629 11:12:24.028597 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.028612 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 58.0043Hz
+I0629 11:12:24.038625 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.038645 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 58.5737Hz
+I0629 11:12:24.048604 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.048616 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 59.1328Hz
+I0629 11:12:24.058633 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.058641 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 59.6727Hz
+I0629 11:12:24.068614 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.068627 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 60.2015Hz
+I0629 11:12:24.078696 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.078709 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 60.7093Hz
+I0629 11:12:24.088609 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.088622 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 61.2171Hz
+I0629 11:12:24.098682 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.098726 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 61.6977Hz
+I0629 11:12:24.108685 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.108723 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 62.1741Hz
+I0629 11:12:24.118714 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.118747 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 62.6368Hz
+I0629 11:12:24.128710 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.128738 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 63.0908Hz
+I0629 11:12:24.138713 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.138749 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 63.5324Hz
+I0629 11:12:24.148620 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.148634 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 63.973Hz
+I0629 11:12:24.158588 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.158636 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 64.3947Hz
+I0629 11:12:24.168614 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.168630 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 64.8071Hz
+I0629 11:12:24.178624 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.178633 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 65.2095Hz
+I0629 11:12:24.188598 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.188611 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 65.6047Hz
+I0629 11:12:24.198735 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.198748 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 65.9793Hz
+I0629 11:12:24.208639 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.208649 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 66.3627Hz
+I0629 11:12:24.218640 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.218680 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 66.7286Hz
+I0629 11:12:24.228686 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.228722 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 67.0856Hz
+I0629 11:12:24.365088 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.365101 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 59.4018Hz
+I0629 11:12:24.367132 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.367141 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 492.247Hz
+I0629 11:12:24.375226 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.375236 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 197.526Hz
+I0629 11:12:24.385226 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.385238 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 149.042Hz
+I0629 11:12:24.395212 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.395222 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 132.837Hz
+I0629 11:12:24.405205 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.405213 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 124.679Hz
+I0629 11:12:24.415244 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.415261 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 119.64Hz
+I0629 11:12:24.425310 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.425348 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 116.211Hz
+I0629 11:12:24.435324 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.435365 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 113.876Hz
+I0629 11:12:24.449532 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.449564 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 106.569Hz
+I0629 11:12:24.455297 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.455333 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 110.84Hz
+I0629 11:12:24.465318 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.465422 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 109.662Hz
+I0629 11:12:24.475337 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.475368 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 108.838Hz
+I0629 11:12:24.485227 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.485265 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 108.195Hz
+I0629 11:12:24.495215 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.495236 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 107.589Hz
+I0629 11:12:24.505210 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.505227 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 107.053Hz
+I0629 11:12:24.515218 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.515233 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 106.58Hz
+I0629 11:12:24.525254 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.525269 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 106.145Hz
+I0629 11:12:24.535224 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.535254 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 105.793Hz
+I0629 11:12:24.545234 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.545246 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 105.476Hz
+I0629 11:12:24.555187 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.555199 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 105.214Hz
+I0629 11:12:24.565223 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.565239 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 104.932Hz
+I0629 11:12:24.575232 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.575244 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 104.695Hz
+I0629 11:12:24.585218 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.585229 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 104.489Hz
+I0629 11:12:24.595259 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.595270 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 104.275Hz
+I0629 11:12:24.605254 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.605266 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 104.099Hz
+I0629 11:12:24.615193 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.615209 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.959Hz
+I0629 11:12:24.625285 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.625335 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.758Hz
+I0629 11:12:24.635258 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.635289 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.636Hz
+I0629 11:12:24.645345 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.645385 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.471Hz
+I0629 11:12:24.655336 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.655375 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.355Hz
+I0629 11:12:24.665318 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.665354 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.251Hz
+I0629 11:12:24.675310 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.675346 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.148Hz
+I0629 11:12:24.685299 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.685336 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 103.053Hz
+I0629 11:12:24.695205 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.695228 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 102.994Hz
+I0629 11:12:24.705229 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.705252 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 102.899Hz
+I0629 11:12:24.715222 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.715240 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 102.819Hz
+I0629 11:12:24.725227 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.725239 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 102.741Hz
+I0629 11:12:24.836549 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.836562 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 80.6021Hz
+I0629 11:12:24.837724 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.837729 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 82.5189Hz
+I0629 11:12:24.846671 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.846683 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 83.0613Hz
+I0629 11:12:24.856664 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.856671 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 83.4077Hz
+I0629 11:12:24.866703 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.866716 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 83.731Hz
+I0629 11:12:24.876679 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.876693 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 84.053Hz
+I0629 11:12:24.886770 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.886780 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 84.3445Hz
+I0629 11:12:24.896721 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.896734 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 84.6463Hz
+I0629 11:12:24.906670 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.906682 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 84.9379Hz
+I0629 11:12:24.916671 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.916677 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 85.2117Hz
+I0629 11:12:24.926666 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.926674 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 85.4756Hz
+I0629 11:12:24.936681 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.936693 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 85.7269Hz
+I0629 11:12:24.946761 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.946789 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 85.9584Hz
+I0629 11:12:24.956719 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.956743 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 86.2025Hz
+I0629 11:12:24.966686 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.966712 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 86.4361Hz
+I0629 11:12:24.976694 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.976729 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 86.6556Hz
+I0629 11:12:24.986742 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.986765 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 86.8651Hz
+I0629 11:12:24.996711 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:24.996745 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 87.0758Hz
+I0629 11:12:25.006745 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.006765 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 87.2744Hz
+I0629 11:12:25.016671 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.016682 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 87.4808Hz
+I0629 11:12:25.026654 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.026669 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 87.6717Hz
+I0629 11:12:25.036645 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.036659 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 87.8566Hz
+I0629 11:12:25.046696 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.046707 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 88.0286Hz
+I0629 11:12:25.056677 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.056689 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 88.2041Hz
+I0629 11:12:25.066664 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.066676 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 88.3737Hz
+I0629 11:12:25.076745 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.076753 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 88.5275Hz
+I0629 11:12:25.086675 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.086686 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 88.6948Hz
+I0629 11:12:25.096681 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.096695 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 88.8482Hz
+I0629 11:12:25.106707 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.106725 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 88.9949Hz
+I0629 11:12:25.116665 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.116671 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 89.1478Hz
+I0629 11:12:25.126677 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.126693 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 89.2877Hz
+I0629 11:12:25.136686 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.136699 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 89.4259Hz
+I0629 11:12:25.146720 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.146741 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 89.5564Hz
+I0629 11:12:25.156677 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.156688 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 89.6943Hz
+I0629 11:12:25.166754 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.166802 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 89.8105Hz
+I0629 11:12:25.176708 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.176748 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 89.942Hz
+I0629 11:12:25.186761 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.186796 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 90.059Hz
+I0629 11:12:25.196791 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.196831 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 90.1748Hz
+I0629 11:12:25.206789 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.206822 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 90.2924Hz
+I0629 11:12:25.216673 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.216692 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 90.4201Hz
+I0629 11:12:25.226650 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.226667 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 90.5338Hz
+I0629 11:12:25.337954 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.337965 64325 exploration_fsm.cpp:73] [FSM] Current state: INIT, callback rate: 81.2043Hz
+W0629 11:12:25.338023 64325 exploration_fsm.cpp:94] [FSM] Receive odom from topic /uav_simulator/odometry
+W0629 11:12:25.338186 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.338189185 Transit state from INIT to WAIT_TRIGGER by FSM
+I0629 11:12:25.338213 64325 exploration_fsm.cpp:573] [FSM] Callback time: 2.03369s
+I0629 11:12:25.338235 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.338236 64325 exploration_fsm.cpp:575] 
+W0629 11:12:25.375847 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.375857376 Transit state from WAIT_TRIGGER to PLAN_TRAJ by frontierCallback
+I0629 11:12:25.375941 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.375946 64325 exploration_fsm.cpp:73] [FSM] Current state: PLAN_TRAJ, callback rate: 79.1424Hz
+I0629 11:12:25.418005 64325 exploration_manager.cpp:1730] [ExplorationManager] TSP problem name: coverage_path, total cost: 240.25
+I0629 11:12:25.428578 64325 exploration_manager.cpp:1070] [ExplorationManager] Next pos: 2.98907, -0.883333, 1, yaw: -0.420082
+W0629 11:12:25.429909 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.429922486 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+I0629 11:12:25.430159 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0919441s
+I0629 11:12:25.430186 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.430186 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.431632 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.431638 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 17.959Hz
+I0629 11:12:25.431799 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00161316s
+I0629 11:12:25.431802 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.431804 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.440263 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.440289 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 31.0885Hz
+I0629 11:12:25.440402 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00859728s
+I0629 11:12:25.440404 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.440405 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.450263 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.450273 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 40.3674Hz
+I0629 11:12:25.450389 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00998452s
+I0629 11:12:25.450392 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.450393 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.460296 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.460310 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 47.4189Hz
+I0629 11:12:25.460445 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100526s
+I0629 11:12:25.460449 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.460450 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.470260 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.470269 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 53.0145Hz
+I0629 11:12:25.470386 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00993475s
+I0629 11:12:25.470387 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.470389 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.480283 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.480295 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 57.5049Hz
+W0629 11:12:25.480472 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.480475296 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM
+I0629 11:12:25.480495 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0101064s
+I0629 11:12:25.480522 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.480523 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.490312 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.490324 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 61.2057Hz
+I0629 11:12:25.490334 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00980973s
+I0629 11:12:25.490335 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.490337 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.500299 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.500311 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 64.3317Hz
+I0629 11:12:25.500319 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00998208s
+I0629 11:12:25.500321 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.500322 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.510277 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.510289 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 66.9974Hz
+I0629 11:12:25.510298 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0099749s
+I0629 11:12:25.510300 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.510301 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.520300 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.520310 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 69.2739Hz
+I0629 11:12:25.520318 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0099938s
+I0629 11:12:25.520319 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.520320 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.530283 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.530288 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 71.2746Hz
+I0629 11:12:25.530293 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00997237s
+I0629 11:12:25.530295 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.530296 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.540462 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.540474 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 72.9402Hz
+I0629 11:12:25.540482 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0101862s
+I0629 11:12:25.540485 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.540486 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.550299 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.550312 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 74.5602Hz
+I0629 11:12:25.550320 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00983403s
+I0629 11:12:25.550323 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.550324 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.560283 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.560297 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 75.9467Hz
+I0629 11:12:25.560303 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00997888s
+I0629 11:12:25.560305 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.560307 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.570336 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.570348 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 77.1634Hz
+I0629 11:12:25.570358 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100502s
+I0629 11:12:25.570359 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.570360 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.580278 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.580288 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 78.3039Hz
+I0629 11:12:25.580294 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0099332s
+I0629 11:12:25.580296 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.580297 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.590314 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.590323 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 79.3032Hz
+I0629 11:12:25.590329 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100313s
+I0629 11:12:25.590332 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.590332 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.600345 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.600358 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 80.2132Hz
+I0629 11:12:25.600368 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100355s
+I0629 11:12:25.600370 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.600400 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.610297 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.610311 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 81.074Hz
+I0629 11:12:25.610319 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00991766s
+I0629 11:12:25.610321 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.610322 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.620239 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.620260 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 81.8655Hz
+I0629 11:12:25.620267 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00994411s
+I0629 11:12:25.620270 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.620270 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.630338 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.630349 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 82.5493Hz
+I0629 11:12:25.630357 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100868s
+I0629 11:12:25.630359 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.630362 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.640271 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.640287 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 83.2291Hz
+I0629 11:12:25.640300 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00993853s
+I0629 11:12:25.640303 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.640305 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.650290 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.650298 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 83.8368Hz
+I0629 11:12:25.650306 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100006s
+I0629 11:12:25.650310 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.650312 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.660277 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.660300 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 84.4048Hz
+I0629 11:12:25.660308 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00999577s
+I0629 11:12:25.660311 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.660313 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.670351 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.670367 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 84.9156Hz
+I0629 11:12:25.670377 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100623s
+I0629 11:12:25.670378 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.670380 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.680397 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.680425 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 85.3945Hz
+I0629 11:12:25.680560 64325 exploration_fsm.cpp:541] [FSM] Replan type: cluster covered
+I0629 11:12:25.715826 64325 exploration_manager.cpp:1514] [ExplorationManager] Frontier search t: 0.00518842, viewpoint t: 0.0299782, frontier update total t: 0.0351666
+W0629 11:12:25.715902 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.715905612 Transit state from EXEC_TRAJ to PLAN_TRAJ by FSM
+I0629 11:12:25.715939 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0455593s
+I0629 11:12:25.715960 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.715963 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.716967 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.716971 64325 exploration_fsm.cpp:73] [FSM] Current state: PLAN_TRAJ, callback rate: 79.1754Hz
+I0629 11:12:25.752048 64325 exploration_manager.cpp:1730] [ExplorationManager] TSP problem name: coverage_path, total cost: 241.86
+I0629 11:12:25.762801 64325 exploration_manager.cpp:1070] [ExplorationManager] Next pos: 3.12973, -1.56101, 0.997743, yaw: -0.128748
+W0629 11:12:25.763542 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.763545488 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+I0629 11:12:25.763589 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0476265s
+I0629 11:12:25.763594 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.763595 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.869604 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.869617 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 56.719Hz
+W0629 11:12:25.869822 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702745.869824291 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM
+I0629 11:12:25.869858 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.106263s
+I0629 11:12:25.869863 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.869863 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.869927 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.869930 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 58.7076Hz
+I0629 11:12:25.869933 64325 exploration_fsm.cpp:573] [FSM] Callback time: 7.0011e-05s
+I0629 11:12:25.869936 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.869938 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.880013 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.880025 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 59.5156Hz
+I0629 11:12:25.880033 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100952s
+I0629 11:12:25.880036 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.880038 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.889952 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.889971 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 60.3097Hz
+I0629 11:12:25.889986 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00994896s
+I0629 11:12:25.889990 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.889992 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.899951 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.899964 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 61.0678Hz
+I0629 11:12:25.899973 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00997997s
+I0629 11:12:25.899976 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.899977 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.909946 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.909962 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 61.797Hz
+I0629 11:12:25.909974 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00999673s
+I0629 11:12:25.909976 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.909978 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.919976 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.920032 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 62.4913Hz
+I0629 11:12:25.920042 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100641s
+I0629 11:12:25.920044 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.920046 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.929975 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.929988 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 63.1732Hz
+I0629 11:12:25.929997 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0099507s
+I0629 11:12:25.929999 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.930001 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.939968 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.939981 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 63.827Hz
+I0629 11:12:25.939990 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00998981s
+I0629 11:12:25.939992 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.939994 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.949939 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.949970 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 64.4585Hz
+I0629 11:12:25.949978 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00998505s
+I0629 11:12:25.949982 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.949985 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.959987 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.960003 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 65.0632Hz
+I0629 11:12:25.960014 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100287s
+I0629 11:12:25.960016 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.960018 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.970417 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.970430 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 65.6043Hz
+I0629 11:12:25.970439 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0104213s
+I0629 11:12:25.970441 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.970443 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.979965 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.979979 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 66.2228Hz
+I0629 11:12:25.979985 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00954246s
+I0629 11:12:25.979987 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.979990 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.990018 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.990036 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 66.7666Hz
+I0629 11:12:25.990047 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100585s
+I0629 11:12:25.990049 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.990051 64325 exploration_fsm.cpp:575] 
+I0629 11:12:25.999943 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:25.999954 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 67.3078Hz
+I0629 11:12:25.999964 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0099126s
+I0629 11:12:25.999966 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:25.999967 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.009938 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.009948 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 67.8243Hz
+I0629 11:12:26.009969 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00997893s
+I0629 11:12:26.009972 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.009974 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.019945 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.019960 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 68.3226Hz
+I0629 11:12:26.020124 64325 exploration_fsm.cpp:541] [FSM] Replan type: cluster covered
+I0629 11:12:26.032867 64325 exploration_manager.cpp:1514] [ExplorationManager] Frontier search t: 0.00448218, viewpoint t: 0.00818478, frontier update total t: 0.012667
+W0629 11:12:26.032950 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.032953783 Transit state from EXEC_TRAJ to PLAN_TRAJ by FSM
+I0629 11:12:26.032976 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0230043s
+I0629 11:12:26.032995 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.032997 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.033034 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.033038 64325 exploration_fsm.cpp:73] [FSM] Current state: PLAN_TRAJ, callback rate: 68.4846Hz
+I0629 11:12:26.072072 64325 exploration_manager.cpp:1730] [ExplorationManager] TSP problem name: coverage_path, total cost: 241.58
+I0629 11:12:26.086520 64325 exploration_manager.cpp:1070] [ExplorationManager] Next pos: 3.58071, 1.26314, 0.997425, yaw: 0.7018
+W0629 11:12:26.087509 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.087513827 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+I0629 11:12:26.087630 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0546343s
+I0629 11:12:26.087653 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.087654 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.089537 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.089545 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 64.463Hz
+W0629 11:12:26.089793 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.089797133 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM
+I0629 11:12:26.089814 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00216064s
+I0629 11:12:26.089819 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.089821 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.097743 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.097756 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 65.115Hz
+I0629 11:12:26.097765 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00794281s
+I0629 11:12:26.097767 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.097769 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.107741 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.107756 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 65.5917Hz
+I0629 11:12:26.107765 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00999698s
+I0629 11:12:26.107769 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.107771 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.117767 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.117780 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 66.0534Hz
+I0629 11:12:26.117789 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100174s
+I0629 11:12:26.117791 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.117816 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.127737 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.127749 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 66.5076Hz
+I0629 11:12:26.127758 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0099408s
+I0629 11:12:26.127760 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.127761 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.137763 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.137776 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 66.9449Hz
+I0629 11:12:26.137785 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.010024s
+I0629 11:12:26.137787 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.137789 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.147763 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.147775 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 67.3733Hz
+I0629 11:12:26.147792 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100037s
+I0629 11:12:26.147795 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.147796 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.157744 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.157758 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 67.792Hz
+I0629 11:12:26.157770 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00997351s
+I0629 11:12:26.157773 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.157773 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.167761 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.167776 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 68.1973Hz
+I0629 11:12:26.167786 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100122s
+I0629 11:12:26.167788 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.167789 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.177768 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.177781 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 68.5935Hz
+I0629 11:12:26.177790 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100008s
+I0629 11:12:26.177793 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.177794 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.187739 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.187753 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 68.9827Hz
+I0629 11:12:26.187765 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00997204s
+I0629 11:12:26.187772 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.187774 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.197734 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.197748 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 69.3606Hz
+I0629 11:12:26.197757 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0099825s
+I0629 11:12:26.197759 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.197762 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.207741 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.207756 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 69.7282Hz
+I0629 11:12:26.207767 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100062s
+I0629 11:12:26.207798 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.207799 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.217760 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.217774 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 70.0864Hz
+I0629 11:12:26.217782 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00998212s
+I0629 11:12:26.217784 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.217785 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.227763 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.227777 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 70.4374Hz
+I0629 11:12:26.227785 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00999957s
+I0629 11:12:26.227787 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.227789 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.339999 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.340013 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 63.2743Hz
+I0629 11:12:26.340152 64325 exploration_fsm.cpp:541] [FSM] Replan type: cluster covered
+I0629 11:12:26.351356 64325 exploration_manager.cpp:1514] [ExplorationManager] Frontier search t: 0.00399433, viewpoint t: 0.00712263, frontier update total t: 0.011117
+W0629 11:12:26.351461 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.351465013 Transit state from EXEC_TRAJ to PLAN_TRAJ by FSM
+I0629 11:12:26.351500 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.123712s
+I0629 11:12:26.351506 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.351508 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.351552 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.351555 64325 exploration_fsm.cpp:73] [FSM] Current state: PLAN_TRAJ, callback rate: 63.5507Hz
+I0629 11:12:26.393847 64325 exploration_manager.cpp:1730] [ExplorationManager] TSP problem name: coverage_path, total cost: 241.75
+I0629 11:12:26.408140 64325 exploration_manager.cpp:1070] [ExplorationManager] Next pos: 3.74754, 1.34661, 0.997198, yaw: 0.684917
+W0629 11:12:26.409257 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.409262396 Transit state from PLAN_TRAJ to PUB_TRAJ by FSM
+I0629 11:12:26.409332 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0578249s
+I0629 11:12:26.409338 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.409339 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.410669 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.410673 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 60.8861Hz
+I0629 11:12:26.410769 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00142956s
+I0629 11:12:26.410771 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.410772 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.419417 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.419430 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 114.256Hz
+I0629 11:12:26.419634 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00886233s
+I0629 11:12:26.419638 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.419641 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.429471 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.429486 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 106.341Hz
+I0629 11:12:26.429591 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00995017s
+I0629 11:12:26.429620 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.429622 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.439419 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.439440 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 104.301Hz
+I0629 11:12:26.439546 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00992407s
+I0629 11:12:26.439548 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.439550 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.449446 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.449460 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 103.142Hz
+I0629 11:12:26.449644 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100956s
+I0629 11:12:26.449649 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.449651 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.459419 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.459434 64325 exploration_fsm.cpp:73] [FSM] Current state: PUB_TRAJ, callback rate: 102.554Hz
+W0629 11:12:26.459686 64325 exploration_fsm.cpp:917] [FSM] ROS Time: 1782702746.459691211 Transit state from PUB_TRAJ to EXEC_TRAJ by FSM
+I0629 11:12:26.459739 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100884s
+I0629 11:12:26.459749 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.459751 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.469457 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.469483 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 102.033Hz
+I0629 11:12:26.469494 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00974277s
+I0629 11:12:26.469497 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.469498 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.479447 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.479456 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 101.775Hz
+I0629 11:12:26.479462 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00996348s
+I0629 11:12:26.479465 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.479465 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.489425 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.489445 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 101.565Hz
+I0629 11:12:26.489456 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00999144s
+I0629 11:12:26.489460 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.489462 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.499423 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.499435 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 101.4Hz
+I0629 11:12:26.499444 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00998019s
+I0629 11:12:26.499445 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.499446 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.509517 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.509531 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 101.16Hz
+I0629 11:12:26.509541 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0100942s
+I0629 11:12:26.509543 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.509544 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.519407 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.519438 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 101.141Hz
+I0629 11:12:26.519443 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00989803s
+I0629 11:12:26.519445 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.519446 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.529454 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.529469 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 101.018Hz
+I0629 11:12:26.529486 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.01004s
+I0629 11:12:26.529488 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.529489 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.539580 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.539593 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 100.842Hz
+I0629 11:12:26.539602 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.0101126s
+I0629 11:12:26.539605 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.539606 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.549569 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.549583 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 100.788Hz
+I0629 11:12:26.549592 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00998654s
+I0629 11:12:26.549595 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.549597 64325 exploration_fsm.cpp:575] 
+I0629 11:12:26.559439 64325 exploration_fsm.cpp:58] --------------------START OF CALLBACK--------------------
+I0629 11:12:26.559458 64325 exploration_fsm.cpp:73] [FSM] Current state: EXEC_TRAJ, callback rate: 100.82Hz
+I0629 11:12:26.559474 64325 exploration_fsm.cpp:573] [FSM] Callback time: 0.00987747s
+I0629 11:12:26.559479 64325 exploration_fsm.cpp:574] --------------------END OF CALLBACK--------------------
+I0629 11:12:26.559482 64325 exploration_fsm.cpp:575] 

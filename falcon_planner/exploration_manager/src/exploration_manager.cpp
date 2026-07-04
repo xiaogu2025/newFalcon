@@ -1,16 +1,14 @@
 #include <fstream>
 #include <iostream>
-#include <algorithm>
-#include <cmath>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <ros/package.h>
 #include <thread>
 #include <visualization_msgs/Marker.h>
+#include <visualization_msgs/MarkerArray.h>
 
 #include "exploration_manager/exploration_manager.h"
 #include "exploration_manager/exploration_data.h"
-#include "exploration_manager/segment_exploration_planner.h"
 #include "exploration_preprocessing/frontier_finder.h"
 #include "fast_planner/planner_manager.h"
 #include "lkh_tsp_solver/lkh_interface.h"
@@ -73,6 +71,24 @@ void ExplorationManager::initialize(ros::NodeHandle &nh) {
   map_server_->getRegion(origin, size);
   PathCostEvaluator::caster_.reset(new RayCaster);
   PathCostEvaluator::caster_->setParams(resolution_, origin);
+
+  // ========================== 初始化 EOWI 椭圆机会 waypoint 插入模块 ==========================
+  // EOWI 的职责：在原始 FALCON 已经选出 next_pos / next_yaw 后，
+  // 在“本次真实会执行的局部 A* path”附近寻找顺路 frontier viewpoint，
+  // 并把这些 viewpoint 插入后续 B-spline 轨迹。
+  EllipseOpportunityWaypointInserter::Params eowi_params;        // 创建 EOWI 参数，第一版使用保守默认值。
+  eowi_params.max_vel = PathCostEvaluator::vm_ > 1e-3 ? PathCostEvaluator::vm_ : 2.0; // 和原始最大线速度对齐；若参数缺失则用保守默认值。
+  eowi_params.max_acc = PathCostEvaluator::am_ > 1e-3 ? PathCostEvaluator::am_ : 2.0; // 和原始最大线加速度对齐；若参数缺失则用保守默认值。
+  eowi_params.max_yaw_rate = PathCostEvaluator::yd_ > 1e-3 ? PathCostEvaluator::yd_ : 1.57; // 和原始最大 yaw 速度对齐；若参数缺失则用保守默认值。
+  eowi_params.time_budget_ratio = 1.25;                          // 第一版只允许最多增加 25% 估计时间，避免明显绕路。
+  eowi_params.enable_yaw_only = true;                         // 开启 yaw-only：路径已经贴近 viewpoint 时只插 yaw，不改变 position path。
+  eowi_params.yaw_only_distance = 0.55;                       // viewpoint 距 base path 小于 0.55m 时优先 yaw-only。
+  eowi_params.max_position_insert_distance = 2.50;            // viewpoint 距 base path 大于 2.5m 时拒绝，避免绕远。
+  eowi_inserter_.reset(new EllipseOpportunityWaypointInserter(map_server_, eowi_params)); // 创建 EOWI 对象。
+  eowi_inserter_->setAstar(planner_manager_->path_finder_);       // 直接复用原始 FALCON 的 A*，不使用直线或回调 fallback。
+  use_eowi_ = true;                                               // 默认启用 EOWI；如果要做消融，可在代码里改为 false。
+  eowi_marker_pub_ = nh.advertise<visualization_msgs::MarkerArray>(
+      "/planning/eowi_markers", 1, true);                         // 发布 EOWI 椭圆范围和保留区域到 RViz，latched=true 方便后打开 RViz 仍能看到。
 
   // Initialize hierarchical grid
   hierarchical_grid_.reset(new HierarchicalGrid(nh, map_server_));
@@ -354,96 +370,6 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
 
   frontier_ids = frontier_ids_no_tsp;
 
-  // --------------------------------------------------------------------------
-  // SEH-FALCON V1: Segment-Exploration with Heading-aware Coverage
-  // This block replaces the local "single next frontier point" decision whenever
-  // a useful segment candidate is found. It does NOT modify FSM, replan rate,
-  // trajectory server, CP-CP TSP, or fallback logic. If no reliable segment is
-  // selected, the original FALCON SOP/refinement branch below is used unchanged.
-  // --------------------------------------------------------------------------
-  bool seh_segment_planned = false;
-  if (!frontier_ids.empty()) {
-    std::vector<int> seh_frontier_ids;
-    seh_frontier_ids.reserve(frontier_ids.size());
-    for (const int fid : frontier_ids) {
-      if (std::find(seh_frontier_ids.begin(), seh_frontier_ids.end(), fid) ==
-          seh_frontier_ids.end()) {
-        seh_frontier_ids.push_back(fid);
-      }
-    }
-
-    std::vector<std::vector<Vector3d>> seh_candidate_points;
-    std::vector<std::vector<double>> seh_candidate_yaws;
-    const int seh_view_num = std::max(1, std::min(ep_->top_view_num_, 5));
-    frontier_finder_->getViewpointsInfo(pos, seh_frontier_ids, seh_view_num, ep_->max_decay_,
-                                        seh_candidate_points, seh_candidate_yaws);
-
-    SegmentExplorationPlanner seh_planner;
-    SegmentExplorationPlanner::Params seh_params;
-    // Conservative thresholds: path segment coverage is encouraged, but global
-    // HGrid direction is still respected by a soft skeleton penalty in the planner.
-    seh_params.terminal_cover_ratio = 0.22;
-    seh_params.pass_cover_ratio = 0.16;
-    seh_params.main_gain_cap = 2.5;
-    seh_params.pass_gain_cap = 1.5;
-    seh_params.main_gain_weight = 2.8;
-    seh_params.pass_gain_weight = 1.0;
-    seh_params.motion_cost_weight = 1.0;
-    seh_params.yaw_cost_weight = 0.30;
-    seh_params.residual_penalty_weight = 0.35;
-    seh_params.min_accept_score = 0.15;
-    seh_params.segment_sample_num = 5;
-    seh_planner.setParams(seh_params);
-
-    SegmentExplorationPlanner::Result seh_result;
-    if (seh_planner.selectBestSegment(pos, vel, yaw, seh_frontier_ids,
-                                      seh_candidate_points, seh_candidate_yaws,
-                                      next_grid_pos, frontier_finder_, seh_result)) {
-      next_pos = seh_result.terminal_pos;
-      next_yaw = seh_result.terminal_yaw;
-      seh_segment_planned = true;
-
-      ed_->refined_ids_.clear();
-      if (seh_result.source_frontier_id >= 0) {
-        ed_->refined_ids_.push_back(seh_result.source_frontier_id);
-      }
-      ed_->unrefined_points_.clear();
-      if (seh_result.source_frontier_id >= 0 &&
-          seh_result.source_frontier_id < static_cast<int>(ed_->points_.size())) {
-        ed_->unrefined_points_.push_back(ed_->points_[seh_result.source_frontier_id]);
-      }
-
-      ed_->n_points_.clear();
-      ed_->n_yaws_.clear();
-      ed_->n_points_.push_back({next_pos});
-      ed_->n_yaws_.push_back({next_yaw});
-
-      ed_->refined_tour_ = {pos, next_pos};
-      ed_->refined_points_ = {next_pos};
-      ed_->refined_views_ = {next_pos + 2.0 * Vector3d(cos(next_yaw), sin(next_yaw), 0)};
-
-      std::vector<Vector3d> v1, v2;
-      frontier_finder_->percep_utils_->setPose(next_pos, next_yaw);
-      frontier_finder_->percep_utils_->getFOV(v1, v2);
-      ed_->refined_views1_.insert(ed_->refined_views1_.end(), v1.begin(), v1.end());
-      ed_->refined_views2_.insert(ed_->refined_views2_.end(), v2.begin(), v2.end());
-
-      std::string main_ids, pass_ids;
-      for (const int fid : seh_result.main_frontiers) main_ids += std::to_string(fid) + ", ";
-      for (const int fid : seh_result.pass_frontiers) pass_ids += std::to_string(fid) + ", ";
-      ROS_WARN("[ExplorationManager] SEH-FALCON segment selected: source=%d, score=%.2f, "
-               "motion=%.2f, yaw=%.2f, main_gain=%.2f, pass_gain=%.2f, residual=%.2f",
-               seh_result.source_frontier_id, seh_result.score, seh_result.motion_cost,
-               seh_result.yaw_delta, seh_result.main_gain, seh_result.pass_gain,
-               seh_result.residual_penalty);
-      ROS_INFO("[ExplorationManager] SEH covered main: %s", main_ids.c_str());
-      ROS_INFO("[ExplorationManager] SEH covered pass-through: %s", pass_ids.c_str());
-    } else {
-      ROS_INFO("[ExplorationManager] SEH-FALCON no reliable segment, use original SOP branch.");
-    }
-  }
-
-  if (!seh_segment_planned) {
   // Deploy new CP strategy with frontiers
   // TODO: insert frontier viewpoints into CP
   // CP: grid_tour2_, size = n
@@ -472,116 +398,6 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
       return false;
     };
 
-    auto normalizeYaw = [](double yaw_value) {
-      while (yaw_value > M_PI) yaw_value -= 2.0 * M_PI;
-      while (yaw_value < -M_PI) yaw_value += 2.0 * M_PI;
-      return yaw_value;
-    };
-
-    auto yawDiff = [&](double yaw_a, double yaw_b) {
-      return fabs(normalizeYaw(yaw_a - yaw_b));
-    };
-
-    auto yawFromTo = [&](const Position &from, const Position &to, const double &fallback_yaw) {
-      Eigen::Vector3d dir = to - from;
-      dir.z() = 0.0;
-      if (dir.norm() < 1e-3) return fallback_yaw;
-      return atan2(dir.y(), dir.x());
-    };
-
-    const double kPassThroughYawThreshold = 35.0 / 180.0 * M_PI;
-    const double kSegmentVisibleThreshold = 0.30;
-    const double kSegmentVisibleRewardMax = 0.30;
-    const double kMinSopEdgeCost = 1e-3;
-
-    struct DirectedFrontierEdgeCost {
-      double base_cost;
-      double raw_cost;
-      double raw_reward;
-      bool valid_for_reward_clip;
-    };
-
-    auto computeBaseFrontierCost = [&](const int from_local_id, const int to_local_id) {
-      const int from_frontier_id = frontier_ids[from_local_id];
-      const int to_frontier_id = frontier_ids[to_local_id];
-
-      const Position &from_pos = ed_->points_[from_frontier_id];
-      const Position &to_pos = ed_->points_[to_frontier_id];
-      const double from_view_yaw = ed_->yaws_[from_frontier_id];
-      const double to_view_yaw = ed_->yaws_[to_frontier_id];
-
-      vector<Position> path;
-      double cost = PathCostEvaluator::computeCostUnknown(
-          from_pos, to_pos, from_view_yaw, to_view_yaw, Eigen::Vector3d::Zero(), 0.0, path);
-
-      if (checkPathUnknown(path) && cost < 499.0) {
-        cost *= ep_->unknown_penalty_factor_;
-      }
-
-      return std::max(kMinSopEdgeCost, cost);
-    };
-
-    auto computeDirectedFrontierCostInfo = [&](const int from_local_id,
-                                               const int to_local_id) {
-      DirectedFrontierEdgeCost info;
-      info.base_cost = computeBaseFrontierCost(from_local_id, to_local_id);
-      info.raw_cost = info.base_cost;
-      info.raw_reward = 0.0;
-      info.valid_for_reward_clip = false;
-
-      const int from_frontier_id = frontier_ids[from_local_id];
-      const int to_frontier_id = frontier_ids[to_local_id];
-
-      const Position &from_pos = ed_->points_[from_frontier_id];
-      const Position &to_pos = ed_->points_[to_frontier_id];
-      const double from_view_yaw = ed_->yaws_[from_frontier_id];
-      const double to_view_yaw = ed_->yaws_[to_frontier_id];
-
-      // Keep unreachable / very high-cost edges unchanged. Do not clip or discount them.
-      if (!std::isfinite(info.base_cost) || info.base_cost >= 499.0) {
-        return info;
-      }
-
-      const double transit_yaw = yawFromTo(from_pos, to_pos, from_view_yaw);
-      const double segment_visible_ratio = frontier_finder_->getSegmentVisibleRatio(
-          from_pos, to_pos, from_frontier_id, 4);
-
-      double effective_from_yaw = from_view_yaw;
-      if (yawDiff(transit_yaw, from_view_yaw) < kPassThroughYawThreshold ||
-          segment_visible_ratio >= kSegmentVisibleThreshold) {
-        effective_from_yaw = transit_yaw;
-      }
-
-      vector<Position> path;
-      double modified_cost = PathCostEvaluator::computeCostUnknown(
-          from_pos, to_pos, effective_from_yaw, to_view_yaw, Eigen::Vector3d::Zero(), 0.0, path);
-
-      if (checkPathUnknown(path) && modified_cost < 499.0) {
-        modified_cost *= ep_->unknown_penalty_factor_;
-      }
-
-      if (!std::isfinite(modified_cost) || modified_cost >= 499.0) {
-        info.raw_cost = info.base_cost;
-        return info;
-      }
-
-      // Segment visibility is treated as a reward only. It cannot become a hard filter.
-      if (segment_visible_ratio > 1e-3) {
-        modified_cost -= std::min(kSegmentVisibleRewardMax,
-                                  kSegmentVisibleRewardMax * segment_visible_ratio);
-      }
-
-      modified_cost = std::max(kMinSopEdgeCost, modified_cost);
-
-      // Reward / delta definition: how much the PVC term wants to reduce the original edge cost.
-      // If the modified edge is not better, keep the original cost and do not create a penalty.
-      info.raw_reward = std::max(0.0, info.base_cost - modified_cost);
-      info.raw_cost = info.base_cost - info.raw_reward;
-      info.valid_for_reward_clip = info.raw_reward > 1e-6;
-
-      return info;
-    };
-
     t1 = ros::Time::now();
 
     Eigen::MatrixXd cost_matrix_tmp1, cost_matrix_tmp2, cost_matrix_tmp3;
@@ -592,88 +408,29 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
     double astar_resolution_ori = PathCostEvaluator::astar_->getResolution();
     double astar_max_search_time_ori = PathCostEvaluator::astar_->getMaxSearchTime();
     PathCostEvaluator::astar_->setProfile(Astar::PROFILE::COARSE2);
-
-    auto applyMeanClippedRewardDeltaToTmp1 = [&]() {
-      const int n_frontier = static_cast<int>(frontier_ids.size());
-
-      std::vector<std::vector<DirectedFrontierEdgeCost>> edge_infos(
-          n_frontier, std::vector<DirectedFrontierEdgeCost>(n_frontier));
-
-      double reward_sum = 0.0;
-      int reward_count = 0;
-      double max_raw_reward = 0.0;
-
-      for (int i = 0; i < n_frontier; ++i) {
-        for (int j = 0; j < n_frontier; ++j) {
-          if (i == j) {
-            edge_infos[i][j].base_cost = 0.0;
-            edge_infos[i][j].raw_cost = 0.0;
-            edge_infos[i][j].raw_reward = 0.0;
-            edge_infos[i][j].valid_for_reward_clip = false;
-            continue;
+    // Get cost matrix for frontiers, cost_matrix_tmp1
+    for (int i = 0; i < frontier_ids.size(); ++i) {
+      for (int j = i; j < frontier_ids.size(); ++j) {
+        if (i == j) {
+          cost_matrix_tmp1(i, j) = 0.0;
+        } else {
+          vector<Position> path;
+          double cost = PathCostEvaluator::computeCostUnknown(
+              ed_->points_[frontier_ids[i]], ed_->points_[frontier_ids[j]],
+              ed_->yaws_[frontier_ids[i]], ed_->yaws_[frontier_ids[j]], Eigen::Vector3d::Zero(),
+              0.0, path);
+          if (checkPathUnknown(path) && cost < 499.0) {
+            cost *= ep_->unknown_penalty_factor_;
           }
 
-          edge_infos[i][j] = computeDirectedFrontierCostInfo(i, j);
+          cost_matrix_tmp1(i, j) = cost;
+          cost_matrix_tmp1(j, i) = cost;
 
-          if (edge_infos[i][j].valid_for_reward_clip) {
-            reward_sum += edge_infos[i][j].raw_reward;
-            ++reward_count;
-            max_raw_reward = std::max(max_raw_reward, edge_infos[i][j].raw_reward);
-          }
+          // CHECK_LT(cost, 499.0) << "Cost from frontier " << frontier_ids[i] << " to "
+          //                       << frontier_ids[j] << " is high (unreachable)";
         }
       }
-
-      const double mean_reward = (reward_count > 0) ? reward_sum / reward_count : 0.0;
-      const double lower_reward = 0.60 * mean_reward;
-      const double upper_reward = 1.40 * mean_reward;
-
-      int clipped_values = 0;
-      double max_clipped_reward = 0.0;
-
-      for (int i = 0; i < n_frontier; ++i) {
-        for (int j = 0; j < n_frontier; ++j) {
-          if (i == j) {
-            cost_matrix_tmp1(i, j) = 0.0;
-            continue;
-          }
-
-          const auto &edge = edge_infos[i][j];
-
-          if (!edge.valid_for_reward_clip || mean_reward <= 1e-6) {
-            cost_matrix_tmp1(i, j) = edge.base_cost;
-            continue;
-          }
-
-          double clipped_reward = edge.raw_reward;
-
-          // PPO-style trust region on reward / delta only:
-          // rewards in this batch are constrained around the batch mean by ±40%.
-          // Zero-reward edges stay zero and unreachable/high-cost edges are not clipped.
-          if (clipped_reward < lower_reward) {
-            clipped_reward = lower_reward;
-            ++clipped_values;
-          } else if (clipped_reward > upper_reward) {
-            clipped_reward = upper_reward;
-            ++clipped_values;
-          }
-
-          max_clipped_reward = std::max(max_clipped_reward, clipped_reward);
-          cost_matrix_tmp1(i, j) = std::max(kMinSopEdgeCost, edge.base_cost - clipped_reward);
-        }
-      }
-
-      ROS_INFO("[ExplorationManager] PVC V2 tmp1 reward-delta mean clip: "
-               "reward_count=%d, mean=%.3f, range=[%.3f, %.3f], "
-               "clipped=%d, max_raw=%.3f, max_clip=%.3f",
-               reward_count, mean_reward, lower_reward, upper_reward,
-               clipped_values, max_raw_reward, max_clipped_reward);
-    };
-
-
-    // Get directed cost matrix for frontiers, cost_matrix_tmp1.
-    // Only reward / delta is clipped. The final edge cost itself is not directly clipped.
-    // Only cost_matrix_tmp1 is clipped; frontier-CP and CP-frontier costs keep the original logic.
-    applyMeanClippedRewardDeltaToTmp1();
+    }
 
     // Get cost matrix for frontiers and grid tour, cost_matrix_tmp2 and cost_matrix_tmp3
     for (int i = 0; i < frontier_ids.size(); ++i) {
@@ -1188,8 +945,6 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
     ROS_INFO("[ExplorationManager] Local refine t: %.4lf", local_time);
   }
 
-  }
-
   CHECK_EQ(ed_->n_points_.size(), ed_->n_yaws_.size());
   for (size_t i = 0; i < ed_->n_points_.size(); ++i) {
     for (size_t j = 0; j < ed_->n_points_[i].size(); ++j) {
@@ -1209,9 +964,13 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
             << next_pos[2] << ", yaw: " << next_yaw;
 
   // Local planner
-  // Require next_pos, next_yaw from global planner
-  // pos, vel, acc, yaw: current states
-  if (planTrajToView(pos, vel, acc, yaw, next_pos, next_yaw) == FAIL) {
+  // 原始逻辑：直接调用 planTrajToView(pos, vel, acc, yaw, next_pos, next_yaw)，
+  // 它会自己 A* 搜 pos->next_pos，并生成单目标 B-spline。
+  // 新逻辑：先统一准备 base A* path，再尝试 EOWI 插入机会 waypoint；
+  // 如果 EOWI 成功，则使用 current->inserted_wp->local_goal 的 merged A* path 生成 B-spline；
+  // 如果 EOWI 失败，则使用原始 base_local_path 生成 B-spline；
+  // 极端失败时直接返回 FAIL，不再调用 planTrajToView()，避免重复 A* 和旧逻辑覆盖。
+  if (planTrajWithEOWIOrFallback(pos, vel, acc, yaw, next_pos, next_yaw) == FAIL) {
     return FAIL;
   }
 
@@ -1241,357 +1000,503 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
   return SUCCEED;
 }
 
-EXPL_RESULT ExplorationManager::planTrajToView(const Vector3d &pos, const Vector3d &vel,
-                                                     const Vector3d &acc, const Vector3d &yaw,
-                                                     const Vector3d &next_pos,
-                                                     const double &next_yaw) {
-  // ROS_INFO("[ExplorationManager] planTrajToView next yaw: %.2lf", next_yaw);
 
-  if ((pos - next_pos).norm() < 1e-2 && fabs(yaw[0] - next_yaw) < 1e-2) {
-    ROS_ERROR("[ExplorationManager] planTrajToView: next_pos and next_yaw are the same as "
-              "current pos and yaw");
-    // CHECK(false) << "next_pos and next_yaw are the same as current pos and yaw";
+void ExplorationManager::clearEOWIVisualization() {
+  // 这个函数只负责清空 RViz 里上一次 EOWI 发布的 marker。
+  // 为什么需要单独清空：如果某一轮没有 EOWI 结果，旧椭圆和旧保留区域不应该继续留在 RViz 中误导判断。
+  if (!eowi_marker_pub_) return;                                  // publisher 还没初始化时直接返回。
+  visualization_msgs::MarkerArray array;                          // MarkerArray 一次发布多个 marker 操作。
+  visualization_msgs::Marker marker;                              // 创建一个 DELETEALL marker。
+  marker.header.frame_id = "world";                              // FALCON 仿真常用 world 坐标系；若你的 RViz 固定坐标不同，可改成 map。
+  marker.header.stamp = ros::Time::now();                         // 使用当前 ROS 时间戳。
+  marker.ns = "eowi";                                             // 命名空间统一为 eowi。
+  marker.id = 0;                                                   // id 对 DELETEALL 不重要。
+  marker.action = visualization_msgs::Marker::DELETEALL;           // 删除本 topic 下所有旧 marker。
+  array.markers.push_back(marker);                                 // 放入数组。
+  eowi_marker_pub_.publish(array);                                 // 发布删除命令。
+}
+
+void ExplorationManager::publishEOWIVisualization(
+    const EllipseOpportunityWaypointInserter::Result &result,
+    const vector<Vector3d> &base_local_path) {
+  // 这个函数把 EOWI 的关键中间结果发布到 RViz。
+  // 可视化内容包括：base path、椭圆机会范围、Step2 保留区域、候选 viewpoint、最终 merged path。
+  if (!eowi_marker_pub_) return;                                  // publisher 还没初始化时直接返回。
+
+  visualization_msgs::MarkerArray array;                          // 本轮要发布的 marker 数组。
+  visualization_msgs::Marker clear_marker;                        // 先清空旧 marker，防止残留。
+  clear_marker.header.frame_id = "world";                         // 坐标系与后续 marker 保持一致。
+  clear_marker.header.stamp = ros::Time::now();                    // 当前时间。
+  clear_marker.ns = "eowi";                                       // 所有 marker 使用同一命名空间。
+  clear_marker.id = 0;                                             // 删除 marker 的 id。
+  clear_marker.action = visualization_msgs::Marker::DELETEALL;     // 删除旧 marker。
+  array.markers.push_back(clear_marker);                           // 加入删除操作。
+
+  auto toPoint = [](const Vector3d &p) {                           // 局部 lambda：Eigen::Vector3d 转 geometry_msgs::Point。
+    geometry_msgs::Point q;                                        // 创建 ROS 点。
+    q.x = p.x();                                                   // 写入 x。
+    q.y = p.y();                                                   // 写入 y。
+    q.z = p.z();                                                   // 写入 z。
+    return q;                                                      // 返回 ROS 点。
+  };                                                               // lambda 结束。
+
+  auto makeBaseMarker = [](int id, int type, const std::string &ns) { // 局部 lambda：创建 marker 的公共字段。
+    visualization_msgs::Marker marker;                             // 创建 marker。
+    marker.header.frame_id = "world";                             // 坐标系。
+    marker.header.stamp = ros::Time::now();                        // 时间戳。
+    marker.ns = ns;                                                // marker 命名空间。
+    marker.id = id;                                                // marker id。
+    marker.type = type;                                            // marker 类型。
+    marker.action = visualization_msgs::Marker::ADD;               // 添加或更新 marker。
+    marker.pose.orientation.w = 1.0;                               // 单位四元数，避免 RViz 警告。
+    return marker;                                                 // 返回 marker。
+  };                                                               // lambda 结束。
+
+  int id = 1;                                                       // 从 1 开始编号，0 留给 DELETEALL。
+
+  if (base_local_path.size() >= 2) {                               // base path 至少有两个点才显示线段。
+    visualization_msgs::Marker marker = makeBaseMarker(            // 创建 base path 线条。
+        id++, visualization_msgs::Marker::LINE_STRIP, "eowi_base_path");
+    marker.scale.x = 0.035;                                        // 线宽。
+    marker.color.r = 0.6;                                          // 灰色 base path。
+    marker.color.g = 0.6;
+    marker.color.b = 0.6;
+    marker.color.a = 0.9;
+    for (const auto &p : base_local_path) marker.points.push_back(toPoint(p)); // 添加 base path 点。
+    array.markers.push_back(marker);                               // 加入数组。
+  }
+
+  if (result.ellipse_boundary_points.size() >= 3) {                // 椭圆边界至少需要 3 个点。
+    visualization_msgs::Marker marker = makeBaseMarker(            // 创建椭圆 LINE_STRIP。
+        id++, visualization_msgs::Marker::LINE_STRIP, "eowi_ellipse");
+    marker.scale.x = 0.045;                                        // 椭圆线宽。
+    marker.color.r = 1.0;                                          // 黄色椭圆。
+    marker.color.g = 0.85;
+    marker.color.b = 0.0;
+    marker.color.a = 0.95;
+    for (const auto &p : result.ellipse_boundary_points) marker.points.push_back(toPoint(p)); // 添加椭圆采样点。
+    array.markers.push_back(marker);                               // 加入数组。
+  }
+
+  if (!result.kept_region_points.empty()) {                        // Step2 保留区域 cell 非空时显示。
+    visualization_msgs::Marker marker = makeBaseMarker(            // 创建 POINTS marker。
+        id++, visualization_msgs::Marker::POINTS, "eowi_kept_region_cells");
+    marker.scale.x = 0.12;                                         // 点宽。
+    marker.scale.y = 0.12;                                         // 点高。
+    marker.color.r = 0.0;                                          // 绿色表示通过椭圆/走廊/PCA 筛选的保留区域。
+    marker.color.g = 1.0;
+    marker.color.b = 0.25;
+    marker.color.a = 0.75;
+    for (const auto &p : result.kept_region_points) marker.points.push_back(toPoint(p)); // 添加抽样 cell。
+    array.markers.push_back(marker);                               // 加入数组。
+  }
+
+  if (!result.kept_region_centers.empty()) {                       // Step2 保留区域中心非空时显示。
+    visualization_msgs::Marker marker = makeBaseMarker(            // 创建 SPHERE_LIST marker。
+        id++, visualization_msgs::Marker::SPHERE_LIST, "eowi_kept_region_centers");
+    marker.scale.x = 0.28;                                         // 球直径 x。
+    marker.scale.y = 0.28;                                         // 球直径 y。
+    marker.scale.z = 0.28;                                         // 球直径 z。
+    marker.color.r = 0.0;                                          // 青绿色中心点。
+    marker.color.g = 0.9;
+    marker.color.b = 0.9;
+    marker.color.a = 0.9;
+    for (const auto &p : result.kept_region_centers) marker.points.push_back(toPoint(p)); // 添加中心点。
+    array.markers.push_back(marker);                               // 加入数组。
+  }
+
+  if (!result.candidate_viewpoints.empty()) {                      // 完整评估通过的候选 viewpoint 非空时显示。
+    visualization_msgs::Marker marker = makeBaseMarker(            // 创建候选 viewpoint 球。
+        id++, visualization_msgs::Marker::SPHERE_LIST, "eowi_candidate_viewpoints");
+    marker.scale.x = 0.36;                                         // 球直径 x。
+    marker.scale.y = 0.36;                                         // 球直径 y。
+    marker.scale.z = 0.36;                                         // 球直径 z。
+    marker.color.r = 1.0;                                          // 橙色表示候选 viewpoint。
+    marker.color.g = 0.45;
+    marker.color.b = 0.0;
+    marker.color.a = 0.95;
+    for (const auto &p : result.candidate_viewpoints) marker.points.push_back(toPoint(p)); // 添加候选 viewpoint。
+    array.markers.push_back(marker);                               // 加入数组。
+  }
+
+  if (result.merged_astar_path.size() >= 2 && result.success) {     // EOWI 成功时显示最终 path。
+    visualization_msgs::Marker marker = makeBaseMarker(            // 创建 merged path 线条。
+        id++, visualization_msgs::Marker::LINE_STRIP, "eowi_merged_path");
+    marker.scale.x = 0.06;                                         // 线宽略大于 base path。
+    marker.color.r = 0.9;                                          // 紫色表示 EOWI 最终路径。
+    marker.color.g = 0.1;
+    marker.color.b = 1.0;
+    marker.color.a = 0.95;
+    for (const auto &p : result.merged_astar_path) marker.points.push_back(toPoint(p)); // 添加 path 点。
+    array.markers.push_back(marker);                               // 加入数组。
+  }
+
+  eowi_marker_pub_.publish(array);                                 // 一次性发布所有 EOWI marker。
+}
+
+double ExplorationManager::normalizeYawForEOWI(double yaw) {
+  // 把任意 yaw 规整到 [-pi, pi)，避免 yaw 插值绕远路。
+  while (yaw >= M_PI) yaw -= 2.0 * M_PI;        // 大于等于 pi 时，减去一个周期。
+  while (yaw < -M_PI) yaw += 2.0 * M_PI;        // 小于 -pi 时，加上一个周期。
+  return yaw;                                   // 返回规整后的 yaw。
+}
+
+double ExplorationManager::yawDiffForEOWI(double yaw1, double yaw2) {
+  // 计算两个 yaw 的最小角距离，范围 [0, pi]。
+  const double diff = fabs(normalizeYawForEOWI(yaw1 - yaw2)); // 先求差值，再规整，再取绝对值。
+  return std::min(diff, 2.0 * M_PI - diff);                   // 防御式写法，确保取最短角距离。
+}
+
+double ExplorationManager::unwrapYawNear(double yaw, double reference) {
+  // 把 yaw 平移若干个 2pi，使它尽量靠近 reference。
+  // 原因：B-spline yaw 优化器更适合连续 yaw 序列；如果直接在 pi/-pi 处跳变，会导致大角速度。
+  double y = normalizeYawForEOWI(yaw);             // 先规整到标准范围。
+  double r = reference;                            // reference 可以是已经 unwrapped 的 yaw。
+  while (y - r > M_PI) y -= 2.0 * M_PI;            // 如果 y 比 reference 大超过 pi，就向下平移一圈。
+  while (y - r < -M_PI) y += 2.0 * M_PI;           // 如果 y 比 reference 小超过 pi，就向上平移一圈。
+  return y;                                        // 返回和 reference 连续的 yaw。
+}
+
+bool ExplorationManager::searchPathWithAstar(const Vector3d &from, const Vector3d &to,
+                                             vector<Vector3d> &path, double &path_len) {
+  // 统一封装原始 FALCON 的 A* 搜索逻辑。
+  // 为什么要单独封装：planTrajToView、EOWI 接入、fallback 都需要 A*；统一封装后可以避免重复代码。
+  path.clear();                                    // 清空输出路径，避免失败时保留旧数据。
+  path_len = 0.0;                                  // 清空输出长度。
+
+  if (!planner_manager_ || !planner_manager_->path_finder_) { // path_finder_ 是 FastPlannerManager 初始化出来的原始 A*。
+    ROS_ERROR("[ExplorationManager] searchPathWithAstar: path_finder is null.");
+    return false;                                  // 没有 A* 对象，搜索失败。
+  }
+
+  planner_manager_->path_finder_->reset();         // 每次搜索前 reset，清理 open/close/path node 状态。
+  planner_manager_->path_finder_->setProfile(Astar::PROFILE::DEFAULT); // 第一轮使用原始 DEFAULT profile。
+  int status = planner_manager_->path_finder_->search(from, to);       // 搜索 from -> to。
+
+  if (status != Astar::REACH_END) {                // DEFAULT 没搜到终点时，沿用原始 planTrajToView 的 fallback 思路。
+    planner_manager_->path_finder_->reset();       // 切换 profile 前 reset。
+    planner_manager_->path_finder_->setProfile(Astar::PROFILE::MEDIUM); // 第二轮使用 MEDIUM profile，提高可达搜索鲁棒性。
+    status = planner_manager_->path_finder_->search(from, to);          // 再搜一次。
+  }
+
+  planner_manager_->path_finder_->setProfile(Astar::PROFILE::DEFAULT);  // 不管成功失败，都恢复 DEFAULT，避免影响后续模块。
+
+  if (status != Astar::REACH_END) {                // 两轮都没有到达终点。
+    path.clear();                                  // 输出空路径。
+    path_len = 0.0;                                // 输出长度 0。
+    return false;                                  // 返回失败。
+  }
+
+  path = planner_manager_->path_finder_->getPath(); // 取出 A* 回溯路径。
+  if (path.empty()) {                               // 防御：搜索成功但 path 为空。
+    path_len = 0.0;
+    return false;
+  }
+
+  planner_manager_->path_finder_->shortenPath(path); // 复用原始 shortenPath，去掉冗余折点，让后续 B-spline 更平滑。
+  if (path.empty()) {                                // shorten 后仍然为空，认为失败。
+    path_len = 0.0;
+    return false;
+  }
+
+  path_len = Astar::pathLength(path);                // 用原始 Astar::pathLength 计算折线路径长度。
+  return true;                                       // 搜索成功。
+}
+
+void ExplorationManager::truncatePathByLength(const vector<Vector3d> &path, double max_len,
+                                              vector<Vector3d> &truncated_path) {
+  // 按路径累计长度截断 A* path。
+  // 这保留了原始 planTrajToView 的 7m 局部规划保护：目标很远时，本轮只执行前一段。
+  truncated_path.clear();                            // 清空输出。
+  if (path.empty()) return;                           // 输入为空时直接返回。
+
+  if (max_len <= 1e-3) {                              // 如果 max_len <= 0，表示关闭截断保护。
+    truncated_path = path;                            // 直接使用完整路径。
+    return;                                           // 返回。
+  }
+
+  double acc_len = 0.0;                                // 累计长度。
+  truncated_path.push_back(path.front());              // 起点必须保留。
+
+  for (size_t i = 1; i < path.size(); ++i) {           // 从第二个点开始累加。
+    const Vector3d prev = truncated_path.back();       // 当前输出路径的最后一个点。
+    const Vector3d cur = path[i];                      // 输入路径的当前点。
+    const double seg_len = (cur - prev).norm();        // 当前段长度。
+
+    if (acc_len + seg_len >= max_len) {                // 如果加入整段会超过最大长度。
+      const double remain = std::max(0.0, max_len - acc_len); // 还允许前进的长度。
+      if (seg_len > 1e-6 && remain > 1e-6) {            // 当前段非退化且还有剩余长度。
+        const Vector3d cut = prev + (cur - prev) * (remain / seg_len); // 在线段上插值出精确截断点。
+        truncated_path.push_back(cut);                 // 把截断点作为本轮 local goal。
+      }
+      break;                                           // 达到截断长度后停止。
+    }
+
+    truncated_path.push_back(cur);                     // 当前点未超过 max_len，可以保留。
+    acc_len += seg_len;                                // 更新累计长度。
+  }
+
+  if (truncated_path.size() < 2 && path.size() >= 2) {  // 防御：如果 max_len 太小导致只有起点。
+    truncated_path.push_back(path[1]);                  // 至少保留一小段，避免 trajectory 输入无效。
+  }
+}
+
+EXPL_RESULT ExplorationManager::planTrajFromPathAndYawWaypoints(
+    const Vector3d &pos, const Vector3d &vel, const Vector3d &acc, const Vector3d &yaw,
+    const vector<Vector3d> &path, const double &goal_yaw_raw,
+    const vector<double> &inserted_yaws_raw, const vector<double> &inserted_yaw_progress) {
+  // 这个函数是新的公共 B-spline 生成底座。
+  // 输入已经准备好的 A* path；它不再自己 A* 搜索，因此可以被 EOWI 成功分支和原始 fallback 分支共用。
+  if (path.size() < 2) {                              // 轨迹至少需要起点和终点。
+    ROS_ERROR("[ExplorationManager] planTrajFromPathAndYawWaypoints: path has fewer than 2 points.");
     return FAIL;
   }
 
-  // Plan trajectory (position and yaw) to the next viewpoint
-  auto t1 = ros::Time::now();
-
-  // Compute time lower bound of yaw and use in trajectory generation
-  double diff = fabs(next_yaw - yaw[0]);
-  double time_lb = min(diff, 2 * M_PI - diff) / PathCostEvaluator::yd_;
-
-  Vector3d next_pos_local = next_pos;
-  double next_yaw_local = next_yaw;
-
-  // Generate trajectory of x,y,z
-  planner_manager_->path_finder_->reset();
-  if (planner_manager_->path_finder_->search(pos, next_pos_local) != Astar::REACH_END) {
-    ROS_ERROR(
-        "[ExplorationManager] planTrajToView: No path to next viewpoint using default A*");
-
-    // It is possible to have a long trajectory
-    planner_manager_->path_finder_->reset();
-    planner_manager_->path_finder_->setProfile(Astar::PROFILE::MEDIUM);
-    if (planner_manager_->path_finder_->search(pos, next_pos_local) != Astar::REACH_END) {
-      ROS_ERROR(
-          "[ExplorationManager] planTrajToView: No path to next viewpoint using coarse A*");
-      planner_manager_->path_finder_->setProfile(Astar::PROFILE::DEFAULT);
-      return FAIL;
-    }
-    planner_manager_->path_finder_->setProfile(Astar::PROFILE::DEFAULT);
+  if ((path.front() - pos).norm() > 1.0) {             // 防御：path 起点离当前规划起点太远，说明上游传错 path。
+    ROS_WARN("[ExplorationManager] planTrajFromPathAndYawWaypoints: path.front is far from current pos.");
   }
 
-  ed_->path_next_goal_ = planner_manager_->path_finder_->getPath();
-  planner_manager_->path_finder_->shortenPath(ed_->path_next_goal_);
+  // ---------- 1. 计算 yaw 时间下界 ----------
+  // 原始 planTrajToView 只考虑 current_yaw -> goal_yaw；
+  // 这里如果 EOWI 插入了中间 yaw，就累加 current -> inserted... -> goal 的 yaw 最小时间。
+  vector<double> yaw_sequence;                         // yaw_sequence 保存起点 yaw、中间 yaw、终点 yaw。
+  yaw_sequence.push_back(normalizeYawForEOWI(yaw[0]));  // 起点 yaw。
+  for (double y : inserted_yaws_raw) {                  // 遍历 EOWI 插入 yaw。
+    yaw_sequence.push_back(normalizeYawForEOWI(y));     // 中间 yaw 先规整到 [-pi, pi)。
+  }
+  yaw_sequence.push_back(normalizeYawForEOWI(goal_yaw_raw)); // 终点 yaw。
 
-  const double radius_far = 7.0;
-  const double radius_close = 0.0;
-  const double len = Astar::pathLength(ed_->path_next_goal_);
-  if (len > radius_far) {
-    double len2 = 0.0;
-    vector<Eigen::Vector3d> truncated_path = {ed_->path_next_goal_.front()};
-    for (int i = 1; i < ed_->path_next_goal_.size() && len2 < radius_far; ++i) {
-      auto cur_pt = ed_->path_next_goal_[i];
-      len2 += (cur_pt - truncated_path.back()).norm();
-      truncated_path.push_back(cur_pt);
-    }
-    ed_->next_goal_ = truncated_path.back();
-    planner_manager_->planExplorationPositionTraj(truncated_path, vel, acc, time_lb, false);
-  } else {
-    ed_->next_goal_ = next_pos_local;
-    planner_manager_->planExplorationPositionTraj(ed_->path_next_goal_, vel, acc, time_lb, false);
+  double time_lb = 0.0;                                 // yaw 造成的位置轨迹时间下界。
+  for (size_t i = 1; i < yaw_sequence.size(); ++i) {    // 遍历相邻 yaw。
+    time_lb += yawDiffForEOWI(yaw_sequence[i], yaw_sequence[i - 1]) /
+               std::max(1e-3, PathCostEvaluator::yd_); // 累加每段 yaw 旋转所需最短时间。
   }
 
-  if (planner_manager_->local_data_.position_traj_.getTimeSum() < time_lb)
-    ROS_ERROR("[ExplorationManager] Time lower bound not satified in planTrajToView, "
-              "time_lb: %.2lf, traj_time: %.2lf",
+  // ---------- 2. 调用原始 position B-spline 生成函数 ----------
+  // 这里没有重写轨迹优化器，而是直接复用原始 FALCON 的 planExplorationPositionTraj。
+  planner_manager_->planExplorationPositionTraj(path, vel, acc, time_lb, false); // 生成 position/velocity/acceleration B-spline。
+
+  if (planner_manager_->local_data_.position_traj_.getTimeSum() < time_lb) { // 防御：轨迹时间没有满足 yaw 下界。
+    ROS_ERROR("[ExplorationManager] Time lower bound not satisfied, time_lb: %.2lf, traj_time: %.2lf",
               time_lb, planner_manager_->local_data_.position_traj_.getTimeSum());
-
-  double traj_plan_time = (ros::Time::now() - t1).toSec();
-
-  t1 = ros::Time::now();
-
-  // round yaw and next_yaw to [-pi, pi]
-  auto wrapYaw = [](double yaw) {
-    while (yaw >= M_PI)
-      yaw -= 2 * M_PI;
-    while (yaw < -M_PI)
-      yaw += 2 * M_PI;
-    return yaw;
-  };
-
-  auto yawDiff = [](const double &yaw1, const double &yaw2) {
-    double diff = fabs(yaw1 - yaw2);
-    diff = std::min(diff, 2 * M_PI - diff);
-    return diff;
-  };
-
-  double start_yaw = wrapYaw(yaw[0]);
-  double goal_yaw = wrapYaw(next_yaw_local);
-
-  std::vector<Eigen::Vector3d> yaw_waypts;
-  std::vector<int> yaw_waypts_idx;
-  const int seg_num = 12; // same as yaw bspline opt
-  double dt_yaw = planner_manager_->local_data_.duration_ / seg_num;
-
-  if (false) {
-    const int seg_skip_num = 3;    // min = 1
-    const int yaw_samples_num = 8; // yaw samples number for one waypt
-    std::vector<Position> waypts;
-    for (int i = seg_skip_num; i < seg_num; i += seg_skip_num) {
-      double tc = dt_yaw * i;
-      Position waypt = planner_manager_->local_data_.position_traj_.evaluateDeBoorT(tc);
-      waypts.push_back(waypt);
-    }
-
-    // sample yaw on waypts
-    std::vector<std::vector<double>> yaw_waypts_samples;
-    std::vector<std::vector<double>> yaw_waypts_samples_gain; // number of visible unknown voxels
-    yaw_waypts_samples.resize(waypts.size());
-    yaw_waypts_samples_gain.resize(waypts.size());
-    const vector<Position> &voxels_cam = frontier_finder_->percep_utils_->cam_fov_voxels_;
-    for (size_t i = 0; i < waypts.size(); ++i) {
-      const Position &waypt = waypts[i];
-      for (int j = 0; j < yaw_samples_num; ++j) {
-        yaw_waypts_samples[i].push_back(-M_PI + j * 2 * M_PI / yaw_samples_num);
-      }
-      yaw_waypts_samples_gain[i].resize(yaw_waypts_samples[i].size(), 0.0);
-
-      // Calculate gain for each yaw sample at waypt
-      for (size_t j = 0; j < yaw_waypts_samples[i].size(); ++j) {
-        double yaw_waypt_sample = yaw_waypts_samples[i][j];
-        Eigen::Matrix3d R_wb;
-        R_wb << cos(yaw_waypt_sample), -sin(yaw_waypt_sample), 0.0, sin(yaw_waypt_sample),
-            cos(yaw_waypt_sample), 0.0, 0.0, 0.0, 1.0;
-
-        // vector<VoxelAddress> voxels_world_unknown;
-        double voxel_weight = 0.0;
-        for (const Position &p : voxels_cam) {
-          Position p_w = R_wb * p + waypt;
-          if (!map_server_->getTSDF()->isInMap(p_w)) {
-            p_w = map_server_->getTSDF()->closestPointInMap(p_w, waypt);
-          }
-
-          frontier_finder_->raycaster_->input(waypt, p_w);
-          VoxelIndex idx;
-          bool blocked = false;
-          while (frontier_finder_->raycaster_->nextId(idx)) {
-            if (map_server_->getOccupancyGrid()->isInBox(idx) == false) {
-              break;
-            }
-            if (map_server_->getOccupancyGrid()->getVoxel(idx).value ==
-                voxel_mapping::OccupancyType::OCCUPIED) {
-              blocked = true;
-              break;
-            }
-
-            if (map_server_->getOccupancyGrid()->getVoxel(idx).value ==
-                voxel_mapping::OccupancyType::UNKNOWN) {
-              // voxels_world_unknown.push_back(map_server_->getTSDF()->indexToAddress(idx));
-              Position voxel_pos = map_server_->getTSDF()->indexToPosition(idx);
-              voxel_weight += (1.0 / (1.0 + (voxel_pos - p_w).norm()));
-            }
-          }
-          if (blocked)
-            continue;
-        }
-        yaw_waypts_samples_gain[i][j] = voxel_weight;
-      }
-    }
-
-    // print yaw_waypts_samples_gain
-    // std::cout << "yaw_waypts_samples_gain: " << std::endl;
-    // for (size_t i = 0; i < yaw_waypts_samples_gain.size(); ++i) {
-    //   for (size_t j = 0; j < yaw_waypts_samples_gain[i].size(); ++j) {
-    //     std::cout << yaw_waypts_samples_gain[i][j] << " ";
-    //   }
-    //   std::cout << std::endl;
-    // }
-
-    int dim = yaw_waypts_samples.size() * yaw_waypts_samples[0].size() + 2;
-    vector<vector<double>> cost_matrix_yaw_waypts(dim, vector<double>(dim, 1000.0));
-
-    double max_yaw_change_seg = dt_yaw * PathCostEvaluator::yd_ * seg_skip_num;
-    // double max_yaw_change_seg = 2 * M_PI;
-    // std::cout << "max_yaw_change_seg: " << max_yaw_change_seg << std::endl;
-    for (size_t i = 0; i < yaw_waypts_samples.size(); ++i) {
-      // i-th waypt samples
-      const std::vector<double> &yaw_waypt_samples = yaw_waypts_samples[i];
-
-      if (i == 0) {
-        for (size_t j = 0; j < yaw_waypt_samples.size(); ++j) {
-          const double &yaw_waypt_sample = yaw_waypt_samples[j];
-          if (yawDiff(start_yaw, yaw_waypt_sample) < max_yaw_change_seg) {
-            cost_matrix_yaw_waypts[0][j + 1] = -yaw_waypts_samples_gain[i][j];
-          }
-        }
-      }
-
-      if (i == yaw_waypts_samples.size() - 1) {
-        for (size_t j = 0; j < yaw_waypt_samples.size(); ++j) {
-          const double &yaw_waypt_sample = yaw_waypt_samples[j];
-          if (yawDiff(yaw_waypt_sample, goal_yaw) < max_yaw_change_seg) {
-            cost_matrix_yaw_waypts[dim - 1 - yaw_waypt_samples.size() + j][dim - 1] =
-                -yaw_waypts_samples_gain[i][j];
-          }
-        }
-
-        break;
-      }
-
-      const std::vector<double> &yaw_waypt_samples_next = yaw_waypts_samples[i + 1];
-      for (size_t j = 0; j < yaw_waypt_samples.size(); ++j) {
-        const double &yaw_waypt_sample = yaw_waypt_samples[j];
-        for (size_t k = 0; k < yaw_waypt_samples_next.size(); ++k) {
-          const double &yaw_waypt_sample_next = yaw_waypt_samples_next[k];
-          if (yawDiff(yaw_waypt_sample, yaw_waypt_sample_next) < max_yaw_change_seg) {
-            cost_matrix_yaw_waypts[i * yaw_waypt_samples.size() + j + 1]
-                                  [(i + 1) * yaw_waypt_samples_next.size() + k + 1] =
-                                      -yaw_waypts_samples_gain[i + 1][k];
-          }
-        }
-      }
-    }
-
-    // std::cout << "cost_matrix_yaw_waypts: " << std::endl;
-    // for (size_t i = 0; i < cost_matrix_yaw_waypts.size(); ++i) {
-    //   for (size_t j = 0; j < cost_matrix_yaw_waypts[i].size(); ++j) {
-    //     std::cout << cost_matrix_yaw_waypts[i][j] << " ";
-    //   }
-    //   std::cout << std::endl;
-    // }
-
-    vector<int> yaw_waypts_path_idx = dijkstra(cost_matrix_yaw_waypts, 0, dim - 1);
-    // std::cout << "yaw_waypts_path_idx: " << std::endl;
-    // for (size_t i = 0; i < yaw_waypts_path_idx.size(); ++i) {
-    //   std::cout << yaw_waypts_path_idx[i] << " ";
-    // }
-    // std::cout << std::endl;
-
-    if (yaw_waypts_path_idx.size() > 1) {
-      for (const int &idx : yaw_waypts_path_idx) {
-        if (idx == 0 || idx == dim - 1)
-          continue;
-
-        int i = (idx - 1) / yaw_samples_num;
-        int j = (idx - 1) % yaw_samples_num;
-        double yaw_waypt_sample = yaw_waypts_samples[i][j];
-        yaw_waypts.push_back(Eigen::Vector3d(yaw_waypt_sample, 0, 0));
-        yaw_waypts_idx.push_back((i + 1) * seg_skip_num);
-      }
-    }
-
-    // std::cout << "start yaw_waypts end: " << std::endl;
-    // std::cout << start_yaw << " ";
-    // for (size_t i = 0; i < yaw_waypts.size(); ++i) {
-    //   std::cout << yaw_waypts[i].x() << " ";
-    // }
-    // std::cout << goal_yaw << std::endl;
-    // std::cout << std::endl;
-
-    // std::cout << "yaw_waypts_idx: " << std::endl;
-    // for (size_t i = 0; i < yaw_waypts_idx.size(); ++i) {
-    //   std::cout << yaw_waypts_idx[i] << " ";
-    // }
-    // std::cout << std::endl;
-
-    // modify yaw waypoints and goal yaw to be smooth
-    for (size_t i = 0; i < yaw_waypts.size(); ++i) {
-      double current_yaw = wrapYaw(yaw_waypts[i].x());
-      double &current_yaw_ref = yaw_waypts[i].x();
-      double previous_yaw;
-      double previous_yaw_ori;
-      if (i == 0) {
-        previous_yaw = wrapYaw(start_yaw);
-        previous_yaw_ori = start_yaw;
-      } else {
-        previous_yaw = wrapYaw(yaw_waypts[i - 1].x());
-        previous_yaw_ori = yaw_waypts[i - 1].x();
-      }
-
-      double diff = current_yaw - previous_yaw;
-
-      if (fabs(diff) <= M_PI) {
-        current_yaw_ref = previous_yaw_ori + diff;
-      } else if (diff > M_PI) {
-        current_yaw_ref = previous_yaw_ori + diff - 2 * M_PI;
-      } else {
-        current_yaw_ref = previous_yaw_ori + diff + 2 * M_PI;
-      }
-
-      if (i == yaw_waypts.size() - 1) {
-        double diff = wrapYaw(goal_yaw) - current_yaw;
-        if (fabs(diff) <= M_PI) {
-          goal_yaw = current_yaw_ref + diff;
-        } else if (diff > M_PI) {
-          goal_yaw = current_yaw_ref + diff - 2 * M_PI;
-        } else {
-          goal_yaw = current_yaw_ref + diff + 2 * M_PI;
-        }
-      }
-    }
-
-    if (yaw_waypts.empty()) {
-      double diff = wrapYaw(goal_yaw) - wrapYaw(start_yaw);
-      if (fabs(diff) <= M_PI) {
-        goal_yaw = start_yaw + diff;
-      } else if (diff > M_PI) {
-        goal_yaw = start_yaw + diff - 2 * M_PI;
-      } else {
-        goal_yaw = start_yaw + diff + 2 * M_PI;
-      }
-    }
-
-    // std::cout << "start yaw_waypts end modified: " << std::endl;
-    // std::cout << start_yaw << " ";
-    // for (size_t i = 0; i < yaw_waypts.size(); ++i) {
-    //   std::cout << yaw_waypts[i].x() << " ";
-    // }
-    // std::cout << goal_yaw << std::endl;
-    // std::cout << std::endl;
   }
 
-  yaw_waypts.clear();
-  yaw_waypts_idx.clear();
+  // ---------- 3. 生成 yaw B-spline waypoint 约束 ----------
+  auto t1 = ros::Time::now();                          // 记录 yaw 规划开始时间。
+  const int seg_num = 12;                               // 原始 yaw optimizer 使用 12 段，这里保持一致。
+  const double dt_yaw = planner_manager_->local_data_.duration_ / seg_num; // 每个 yaw 段对应的实际时间。
 
-  if (goal_yaw > start_yaw) {
-    if (goal_yaw - start_yaw > M_PI) {
-      goal_yaw -= 2 * M_PI;
+  double start_yaw = normalizeYawForEOWI(yaw[0]);       // 起点 yaw。
+  double goal_yaw = unwrapYawNear(goal_yaw_raw, start_yaw); // 终点 yaw 平移到靠近 start_yaw 的连续值。
+
+  std::vector<Eigen::Vector3d> yaw_waypts;              // yaw optimizer 的中间约束点。
+  std::vector<int> yaw_waypts_idx;                      // 每个 yaw 约束点对应的段索引。
+
+  double prev_unwrapped_yaw = start_yaw;                // 用于中间 yaw 连续展开。
+  int last_idx = 0;                                     // 记录上一个 yaw waypoint 的 idx，保证 idx 递增。
+
+  for (size_t i = 0; i < inserted_yaws_raw.size(); ++i) { // 遍历 EOWI 插入 yaw。
+    double progress = 0.0;                              // 当前 yaw 在轨迹上的归一化进度。
+    if (i < inserted_yaw_progress.size()) {             // 如果 EOWI 提供了真实 path progress。
+      progress = std::max(0.0, std::min(1.0, inserted_yaw_progress[i])); // 限制到 [0,1]。
+    } else {                                            // 如果没有 progress，就退化成均匀分布。
+      progress = static_cast<double>(i + 1) / static_cast<double>(inserted_yaws_raw.size() + 1);
     }
-  } else {
-    if (start_yaw - goal_yaw > M_PI) {
-      goal_yaw += 2 * M_PI;
+
+    int idx = static_cast<int>(std::round(progress * seg_num)); // 把 [0,1] progress 映射到 [0,12] idx。
+    idx = std::max(1, std::min(seg_num - 1, idx));       // 中间 waypoint 不能放在 0 或 seg_num。
+    if (idx <= last_idx) idx = std::min(seg_num - 1, last_idx + 1); // 保证 idx 严格递增，避免 optimizer 约束冲突。
+    if (idx <= last_idx) continue;                       // 如果已经没有可用 idx，就跳过该 yaw。
+
+    double y_unwrapped = unwrapYawNear(inserted_yaws_raw[i], prev_unwrapped_yaw); // 让当前 yaw 靠近上一个 yaw。
+    yaw_waypts.push_back(Eigen::Vector3d(y_unwrapped, 0.0, 0.0)); // yaw waypoint 用 Vector3d 表示 [yaw, 0, 0]。
+    yaw_waypts_idx.push_back(idx);                       // 保存 yaw waypoint 对应 idx。
+    prev_unwrapped_yaw = y_unwrapped;                    // 更新连续 yaw 参考。
+    last_idx = idx;                                      // 更新 last idx。
+  }
+
+  goal_yaw = unwrapYawNear(goal_yaw, prev_unwrapped_yaw); // 终点 yaw 再相对最后一个中间 yaw 连续展开。
+
+  if (yaw_waypts.empty()) {                              // 如果没有 EOWI yaw，中间 yaw 为空。
+    // 保留原始 planTrajToView 的简单 yaw 插值逻辑：每隔 2 段放一个 yaw waypoint，避免 yaw 轨迹过于松散。
+    double yaw_diff = goal_yaw - start_yaw;              // 连续展开后的 yaw 差。
+    int yaw_dir = yaw_diff >= 0.0 ? 1 : -1;              // yaw 旋转方向。
+    yaw_diff = std::fabs(yaw_diff);                      // yaw 差绝对值。
+    const bool flag_fast_yaw = (yaw_diff > PathCostEvaluator::yd_ * dt_yaw * seg_num); // 是否超过最大 yaw 能力。
+    for (int i = 1; i < seg_num; i += 2) {               // 和原始逻辑一致：idx=1,3,5,...。
+      double yaw_waypt = 0.0;                            // 当前 yaw waypoint。
+      if (flag_fast_yaw) {                               // 如果需要快速转动，则按总差值均匀插值。
+        yaw_waypt = start_yaw + yaw_diff * static_cast<double>(i) / seg_num * yaw_dir;
+      } else {                                           // 否则按最大 yaw 速度逐段推进。
+        yaw_waypt = start_yaw + PathCostEvaluator::yd_ * dt_yaw * i * yaw_dir;
+      }
+      if ((goal_yaw - yaw_waypt) * yaw_dir < 0.0) yaw_waypt = goal_yaw; // 防止超过目标 yaw。
+      yaw_waypts.push_back(Eigen::Vector3d(yaw_waypt, 0.0, 0.0)); // 保存 yaw waypoint。
+      yaw_waypts_idx.push_back(i);                      // 保存 yaw idx。
     }
   }
 
-  int yaw_dir = (goal_yaw - start_yaw) > 0 ? 1 : -1;
-  double yaw_diff = (yaw_dir == 1) ? (goal_yaw - start_yaw) : (start_yaw - goal_yaw);
-  bool flag_fast_yaw = (yaw_diff > PathCostEvaluator::yd_ * dt_yaw * seg_num);
-  for (int i = 1; i < seg_num; i += 2) {
-    double yaw_waypt = 0.0;
-    if (flag_fast_yaw)
-      yaw_waypt = start_yaw + yaw_diff * i / seg_num * yaw_dir;
-    else
-      yaw_waypt = start_yaw + PathCostEvaluator::yd_ * dt_yaw * i * yaw_dir;
-    if ((goal_yaw - yaw_waypt) * yaw_dir < 0)
-      yaw_waypt = goal_yaw;
-    yaw_waypts.push_back(Eigen::Vector3d(yaw_waypt, 0, 0));
-    yaw_waypts_idx.push_back(i);
-  }
-
+  // ---------- 4. 调用原始 yaw B-spline 生成函数 ----------
   planner_manager_->planExplorationYawWaypointsTraj(start_yaw, yaw[1], goal_yaw, yaw_waypts,
-                                                    yaw_waypts_idx);
+                                                    yaw_waypts_idx); // 生成 yaw/yawdot/yawddot B-spline。
   visualization_->drawYawWaypointsTraj(planner_manager_->local_data_.position_traj_,
                                        planner_manager_->local_data_.yaw_traj_, dt_yaw, yaw_waypts,
-                                       yaw_waypts_idx);
+                                       yaw_waypts_idx);              // 复用原始 RViz 可视化。
 
-  double yaw_time = (ros::Time::now() - t1).toSec();
+  const double yaw_time = (ros::Time::now() - t1).toSec(); // 统计 yaw 轨迹规划时间。
+  ROS_INFO("[ExplorationManager] Path-to-Bspline done, path_pts=%zu, eowi_yaw_pts=%zu, yaw_plan_t=%.4lf",
+           path.size(), inserted_yaws_raw.size(), yaw_time); // 打印简洁日志。
 
-  ROS_INFO("[ExplorationManager] Traj plan t: %.4lf, yaw plan t: %.4lf", traj_plan_time,
-           yaw_time);
+  return SUCCEED;                                      // position 和 yaw 轨迹都已写入 planner_manager_->local_data_。
+}
 
-  return SUCCEED;
+EXPL_RESULT ExplorationManager::planTrajWithEOWIOrFallback(
+    const Vector3d &pos, const Vector3d &vel, const Vector3d &acc, const Vector3d &yaw,
+    const Vector3d &next_pos, const double &next_yaw) {
+  // 新的局部轨迹入口。
+  // 它先准备 base A* path，并按原始 7m 逻辑得到本轮真实执行的 base_local_path；
+  // 然后让 EOWI 在 base_local_path 的局部范围里寻找顺路插入点；
+  // EOWI 成功时使用 merged_astar_path 生成轨迹，失败时使用 base_local_path 生成轨迹。
+  if ((pos - next_pos).norm() < 1e-2 && fabs(yaw[0] - next_yaw) < 1e-2) { // 目标和当前状态几乎一样。
+    ROS_ERROR("[ExplorationManager] planTrajWithEOWIOrFallback: next_pos/yaw same as current.");
+    return FAIL;                                          // 没有规划意义，返回失败。
+  }
+
+  auto t1 = ros::Time::now();                             // 记录局部轨迹准备开始时间。
+
+  vector<Vector3d> base_full_path;                         // 原始 current_pos -> next_pos 的完整 A* path。
+  double base_full_len = 0.0;                              // 完整 A* path 长度。
+  if (!searchPathWithAstar(pos, next_pos, base_full_path, base_full_len)) { // 统一 A* 搜索。
+    ROS_ERROR("[ExplorationManager] planTrajWithEOWIOrFallback: base A* failed.");
+    return FAIL;                                          // base path 不可达，无法规划。
+  }
+
+  ed_->path_next_goal_ = base_full_path;                   // 保存完整 path，供原始可视化/调试使用。
+
+  vector<Vector3d> base_local_path;                        // 本轮真实要优化的局部 path。
+  truncatePathByLength(base_full_path, local_path_max_len_, base_local_path); // 保留原始 7m 保护。
+  if (base_local_path.size() < 2) {                         // 截断后 path 无效。
+    ROS_ERROR("[ExplorationManager] planTrajWithEOWIOrFallback: local path invalid.");
+    return FAIL;                                          // 返回失败。
+  }
+
+  const Vector3d local_goal = base_local_path.back();       // 本轮局部轨迹真实终点；路径远时它不是 next_pos。
+  ed_->next_goal_ = local_goal;                             // 保存本轮 local goal。
+
+  ed_->eowi_used_ = false;                                  // 默认本轮不使用 EOWI。
+  ed_->eowi_inserted_waypoints_.clear();                    // 清空上一轮 EOWI 插入点。
+  ed_->eowi_inserted_yaws_.clear();                         // 清空上一轮 EOWI yaw。
+  ed_->eowi_inserted_yaw_progress_.clear();                 // 清空上一轮 yaw progress。
+  ed_->eowi_inserted_cluster_ids_.clear();                  // 清空上一轮 position insert 对应 cluster id。
+  ed_->eowi_yaw_only_yaws_.clear();                         // 清空上一轮 yaw-only yaw 约束。
+  ed_->eowi_yaw_only_progress_.clear();                     // 清空上一轮 yaw-only 进度。
+  ed_->eowi_yaw_only_cluster_ids_.clear();                  // 清空上一轮 yaw-only 对应 cluster id。
+  ed_->eowi_merged_path_.clear();                           // 清空上一轮最终 position path。
+  ed_->eowi_base_time_ = 0.0;                               // 清空上一轮 base time。
+  ed_->eowi_inserted_time_ = 0.0;                           // 清空上一轮 inserted time。
+
+  bool try_eowi = use_eowi_ && eowi_inserter_ && !ed_->frontiers_.empty() &&
+                  ed_->points_.size() == ed_->frontiers_.size(); // ed_->points_ 与 ed_->frontiers_ 对齐时才启用。
+
+  if (try_eowi) {                                           // 如果 frontier 与 viewpoint 对齐，则尝试 EOWI。
+    const double base_local_len = Astar::pathLength(base_local_path); // 计算 local path 长度，传给 EOWI，避免 EOWI 重复搜索 base A*。
+    auto eowi_result = eowi_inserter_->planWithPreparedBasePath(
+        pos, vel, acc, yaw[0], yaw[1], local_goal, next_yaw, ed_->frontiers_, ed_->points_,
+        ed_->yaws_, base_local_path, base_local_len);        // EOWI 只在本轮 local path 范围内工作，不再处理远处 next_pos。
+
+    ROS_INFO("[EOWI] %s", eowi_result.debug_summary.c_str()); // 打印 EOWI 摘要，确认候选、position insert、yaw-only 是否生效。
+    ed_->eowi_ellipse_boundary_ = eowi_result.ellipse_boundary_points;   // 保存本轮椭圆范围，用于日志/可视化检查。
+    ed_->eowi_kept_region_points_ = eowi_result.kept_region_points;      // 保存 Step2 保留区域 cell 采样点。
+    ed_->eowi_kept_region_centers_ = eowi_result.kept_region_centers;    // 保存 Step2 保留区域中心。
+    ed_->eowi_candidate_viewpoints_ = eowi_result.candidate_viewpoints;  // 保存完整候选 viewpoint。
+    publishEOWIVisualization(eowi_result, base_local_path);              // 发布椭圆、保留区域和候选点到 RViz。
+
+    if (eowi_result.success && !eowi_result.merged_astar_path.empty()) { // EOWI 至少产生 position insert 或 yaw-only 约束。
+      vector<double> eowi_yaws_for_traj = eowi_result.inserted_yaws; // 先放入 position insert 的 yaw。
+      vector<double> eowi_progress_for_traj = eowi_result.inserted_yaw_progress; // 先放入 position insert 的进度。
+      eowi_yaws_for_traj.insert(eowi_yaws_for_traj.end(),          // 再合并 yaw-only yaw。
+                                eowi_result.yaw_only_yaws.begin(),
+                                eowi_result.yaw_only_yaws.end());
+      eowi_progress_for_traj.insert(eowi_progress_for_traj.end(),  // 再合并 yaw-only 进度。
+                                    eowi_result.yaw_only_progress.begin(),
+                                    eowi_result.yaw_only_progress.end());
+
+      ed_->eowi_used_ = true;                                      // 标记本轮使用 EOWI 结果。
+      ed_->eowi_inserted_waypoints_ = eowi_result.inserted_waypoints; // 保存 position insert waypoint。
+      ed_->eowi_inserted_yaws_ = eowi_result.inserted_yaws;         // 保存 position insert yaw。
+      ed_->eowi_inserted_yaw_progress_ = eowi_result.inserted_yaw_progress; // 保存 position insert yaw 进度。
+      ed_->eowi_inserted_cluster_ids_ = eowi_result.inserted_cluster_ids; // 保存 position insert cluster id。
+      ed_->eowi_yaw_only_yaws_ = eowi_result.yaw_only_yaws;         // 保存 yaw-only yaw。
+      ed_->eowi_yaw_only_progress_ = eowi_result.yaw_only_progress; // 保存 yaw-only 进度。
+      ed_->eowi_yaw_only_cluster_ids_ = eowi_result.yaw_only_cluster_ids; // 保存 yaw-only cluster id。
+      ed_->eowi_merged_path_ = eowi_result.merged_astar_path;       // 保存最终 position path。
+      ed_->eowi_base_time_ = eowi_result.base_time;                 // 保存 base duration 估计。
+      ed_->eowi_inserted_time_ = eowi_result.inserted_time;         // 保存 EOWI 后 duration 估计。
+
+      const EXPL_RESULT ret = planTrajFromPathAndYawWaypoints(
+          pos, vel, acc, yaw, eowi_result.merged_astar_path, next_yaw,
+          eowi_yaws_for_traj, eowi_progress_for_traj);              // 用 EOWI 的 path/yaw 约束生成 B-spline。
+      if (ret == SUCCEED) {                                        // EOWI 轨迹生成成功。
+        const double t = (ros::Time::now() - t1).toSec();           // 统计局部规划耗时。
+        ROS_INFO("[EOWI] used pos_insert=%zu, yaw_only=%zu, local planner t=%.4lf",
+                 eowi_result.inserted_waypoints.size(),
+                 eowi_result.yaw_only_yaws.size(), t);             // 打印本轮 EOWI 类型和耗时。
+        return SUCCEED;                                            // EOWI 成功后直接返回，不再走旧 planTrajToView。
+      }
+
+      ROS_WARN("[EOWI] EOWI B-spline generation failed; fallback to prepared base_local_path without extra A*."); // EOWI 结果生成轨迹失败。
+      ed_->eowi_used_ = false;                                     // fallback 后不把该轮计为有效使用 EOWI。
+    }
+  }
+
+  if (!try_eowi) {                                                // 如果本轮没有尝试 EOWI。
+    clearEOWIVisualization();                                      // 清掉旧的 EOWI RViz marker，避免旧结果误导。
+  }
+
+  // EOWI 没启用、没找到点、或 EOWI path 生成失败时，直接用 base_local_path 生成原始单目标轨迹。
+  // 这一步不再调用 planTrajToView，因此不会重复 A* 搜 pos->next_pos。
+  const EXPL_RESULT fallback_ret = planTrajFromPathAndYawWaypoints(
+      pos, vel, acc, yaw, base_local_path, next_yaw, {}, {}); // 空 inserted_yaws 表示使用原始 yaw 插值逻辑。
+
+  if (fallback_ret == FAIL) {                                // 极端情况下，base_local_path 也无法生成 B-spline。
+    ROS_ERROR("[EOWI] base local path generation failed; return FAIL without re-calling planTrajToView to avoid duplicate A*."); // 不再 emergency 调旧函数，避免重复 A* 和递归式兜底。
+    return FAIL;                                                   // 直接失败，让上层 FSM 按原流程处理。
+  }
+
+  const double t = (ros::Time::now() - t1).toSec();           // 统计 fallback 局部规划时间。
+  ROS_INFO("[EOWI] fallback base local path, local planner t=%.4lf", t); // 打印 fallback 信息。
+  return SUCCEED;                                            // fallback 轨迹生成成功。
+}
+
+EXPL_RESULT ExplorationManager::planTrajToView(const Vector3d &pos, const Vector3d &vel,
+                                               const Vector3d &acc, const Vector3d &yaw,
+                                               const Vector3d &next_pos,
+                                               const double &next_yaw) {
+  // 保留原始函数名作为兼容入口和紧急 fallback。
+  // 现在它不再重复写一大段 A* + yaw 代码，而是复用 searchPathWithAstar、truncatePathByLength、planTrajFromPathAndYawWaypoints。
+  if ((pos - next_pos).norm() < 1e-2 && fabs(yaw[0] - next_yaw) < 1e-2) { // 目标和当前状态几乎一样。
+    ROS_ERROR("[ExplorationManager] planTrajToView: next_pos and next_yaw are the same as current pos and yaw");
+    return FAIL;                                             // 返回失败。
+  }
+
+  vector<Vector3d> full_path;                                 // current_pos -> next_pos 的完整 A* path。
+  double full_len = 0.0;                                      // 完整 A* path 长度。
+  if (!searchPathWithAstar(pos, next_pos, full_path, full_len)) { // 统一 A* 搜索。
+    ROS_ERROR("[ExplorationManager] planTrajToView: A* failed.");
+    return FAIL;                                             // A* 失败。
+  }
+
+  ed_->path_next_goal_ = full_path;                           // 保存完整 path。
+
+  vector<Vector3d> local_path;                                // 本轮优化的局部 path。
+  truncatePathByLength(full_path, local_path_max_len_, local_path); // 复用 7m 截断保护。
+  if (local_path.size() < 2) {                                // 局部 path 无效。
+    ROS_ERROR("[ExplorationManager] planTrajToView: local path invalid.");
+    return FAIL;                                             // 返回失败。
+  }
+
+  ed_->next_goal_ = local_path.back();                        // 保存本轮 local goal。
+  return planTrajFromPathAndYawWaypoints(pos, vel, acc, yaw, local_path, next_yaw, {}, {}); // 生成原始单目标轨迹。
 }
 
 int ExplorationManager::updateFrontierStruct(const Eigen::Vector3d &pos) {
@@ -1982,4 +1887,4 @@ void ExplorationManager::saveCostMatrix(
     ROS_ERROR("[ExplorationManager] Unable to open file: %s", filename.c_str());
   }
 }
-} // namespace fast_planner
+} // namespace fast_planner 

@@ -1,0 +1,4 @@
+Log file created at: 2026/06/30 21:59:55
+Running on machine: xiaogu-ChengMing-3991-China-HDD-Protection
+Log line format: [IWEF]mmdd hh:mm:ss.uuuuuu threadid file:line] msg
+F0630 21:59:55.723140 18975 exploration_manager.cpp:629] Check failed: sop_time <= 1.0 (1.03097 vs. 1) SOP solver internal error detected, solver blocked with unknown error. Please restart the planner

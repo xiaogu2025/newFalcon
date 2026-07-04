@@ -2,6 +2,7 @@
 #define _EXPLORATION_FSM_H_
 
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -38,7 +39,7 @@ class ExplorationFSM {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 public:
   ExplorationFSM(/* args */) {}
-  ~ExplorationFSM() {}
+  ~ExplorationFSM();
 
   void init(ros::NodeHandle &nh);
 
@@ -60,6 +61,11 @@ private:
 
   bool frontier_ready_;
 
+  bool finish_cleanup_done_;                     // FINISH 后是否已经完成日志关闭和 timer 停止，防止重复清理。
+  bool runtime_log_open_;                        // runtime_state.csv 是否成功打开。
+  std::string runtime_log_path_;                 // 运行状态日志路径。
+  std::ofstream runtime_log_file_;               // 运行状态 CSV 文件流。
+
   ros::Time trajectory_start_time_;
 
   /* helper functions */
@@ -74,6 +80,9 @@ private:
   void odometryCallback(const nav_msgs::OdometryConstPtr &msg);
   void visualize();
   void clearVisMarker();
+  void initRuntimeLog();                         // 初始化 CSV 日志，记录每时刻速度和目标点。
+  void writeRuntimeLog(const ros::Time &stamp);  // 写入一行当前状态日志。
+  void closeRuntimeLogAndStopTimers();           // FINISH 后关闭日志并停止 timer，避免程序结束后继续输出。
 };
 
 } // namespace fast_planner
