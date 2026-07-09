@@ -218,4 +218,5 @@ SOP 排出“当前 coverage path 附近哪些 frontier 应该先访问”
 最后才得到真正要送给轨迹规划的 next_pos / next_yaw
 
 
-那把这一版已经完成的流程，步骤，实现的功能详细的解释说明下，还没有是实现的也说一下。
+感觉有问题，当前位置附近的frontier不应该跟当前cell和下一cell一起计算代价，当前位置附近的frotier只是对当前cell和下一cell的补充。
+另一个问题不知道是不是也是因为extra frontier，在探索过程中，相对于原始项目，添加extra frontier后，会让无人机在转弯过于生硬，导致一些极小的区域扫不到，后面还要花时间再来探索；

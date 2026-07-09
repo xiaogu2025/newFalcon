@@ -1,5 +1,11 @@
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <unordered_set>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <ros/package.h>
@@ -27,6 +33,462 @@ ExplorationManager::~ExplorationManager() {
   PathCostEvaluator::astar_.reset();
   PathCostEvaluator::caster_.reset();
   PathCostEvaluator::map_server_.reset();
+}
+
+void ExplorationManager::initV14PathNearCsv() {
+  // v14 专用 CSV：只记录 path-near extra frontier pool、SOP 候选扩展和最终目标选择。
+  // 这个日志不参与规划决策；它的作用是离线判断“额外跨 cell 小 frontier 是否进入 SOP、是否影响 next_pos”。
+  v14_path_near_csv_path_ = "/tmp/falcon_v14_path_near_frontier_sop.csv";
+
+  std::ofstream ofs(v14_path_near_csv_path_, std::ios::out);
+  // 表头分三组：
+  // 1) HGrid/TSP 引导状态：current/next/next-next cell 与 corridor cell 数；
+  // 2) path-near extra frontier 筛选过程：扫描、拒绝、保留、追加数量与代价；
+  // 3) 后端输出：SOP/refine 后的 selected frontier、next_pos、轨迹是否成功。
+  ofs << "ros_time,current_cell,next_cell,next_next_cell,corridor_cell_count,primary_count,"
+      << "scanned,accepted,kept,appended,"
+      << "reject_duplicate,reject_invalid,reject_unreachable_in,reject_unreachable_out,"
+      << "reject_first_hop,reject_insert_abs,reject_insert_relative,"
+      << "reject_current_cell,reject_backward,reject_lateral,reject_move_yaw,reject_view_yaw,"
+      << "direct_to_next_cost,best_primary_first_hop,best_primary_forward_score,"
+      << "kept_ids,kept_cells,kept_first_hop_costs,kept_rejoin_est_costs,kept_delta_est,"
+      << "kept_forward_progresses,kept_lateral_offsets,kept_move_yaw_errors,kept_view_yaw_errors,"
+      << "kept_sop_entry_penalties,kept_selection_scores,"
+      << "base_extra_sop_penalty,frontier_count_for_sop,refined_count,selected_frontier_id,"
+      << "next_pos_x,next_pos_y,next_pos_z,next_yaw,pos_x,pos_y,pos_z,speed,traj_success\n";
+  ofs.close();
+
+  v14_path_near_csv_initialized_ = true;
+  ROS_INFO("[V14PathNearCSV] logging to %s", v14_path_near_csv_path_.c_str());
+}
+
+void ExplorationManager::writeV14PathNearCsvRow(
+    const Vector3d &pos, const Vector3d &vel, const Vector3d &next_pos, double next_yaw,
+    const vector<int> &refined_ids, const vector<Vector3d> &refined_points,
+    bool traj_success) const {
+  // 若 initialize 阶段未成功初始化 CSV，这里直接返回，避免日志失败中断规划主流程。
+  if (!v14_path_near_csv_initialized_ || v14_path_near_csv_path_.empty()) return;
+
+  std::ofstream ofs(v14_path_near_csv_path_, std::ios::app);
+  if (!ofs.is_open()) return;
+
+  // selected_frontier_id：最终 refined 序列第一个目标对应的 frontier id；无法对应时写 -1。
+  const int selected_frontier_id = refined_ids.empty() ? -1 : refined_ids.front();
+
+  ofs << std::fixed << std::setprecision(6)
+      << ros::Time::now().toSec() << ","
+      << last_path_near_frontier_stats_.current_cell_id << ","
+      << last_path_near_frontier_stats_.next_cell_id << ","
+      << last_path_near_frontier_stats_.next_next_cell_id << ","
+      << last_path_near_frontier_stats_.corridor_cell_count << ","
+      << last_path_near_frontier_stats_.primary_count << ","
+      << last_path_near_frontier_stats_.scanned_count << ","
+      << last_path_near_frontier_stats_.accepted_count << ","
+      << last_path_near_frontier_stats_.kept_count << ","
+      << last_path_near_frontier_stats_.appended_count << ","
+      << last_path_near_frontier_stats_.duplicate_reject_count << ","
+      << last_path_near_frontier_stats_.invalid_reject_count << ","
+      << last_path_near_frontier_stats_.unreachable_in_reject_count << ","
+      << last_path_near_frontier_stats_.unreachable_out_reject_count << ","
+      << last_path_near_frontier_stats_.first_hop_reject_count << ","
+      << last_path_near_frontier_stats_.insert_abs_reject_count << ","
+      << last_path_near_frontier_stats_.insert_relative_reject_count << ","
+      << last_path_near_frontier_stats_.current_cell_reject_count << ","
+      << last_path_near_frontier_stats_.backward_reject_count << ","
+      << last_path_near_frontier_stats_.lateral_reject_count << ","
+      << last_path_near_frontier_stats_.move_yaw_reject_count << ","
+      << last_path_near_frontier_stats_.view_yaw_reject_count << ","
+      << last_path_near_frontier_stats_.direct_to_next_cost << ","
+      << last_path_near_frontier_stats_.best_primary_first_hop_cost << ","
+      << last_path_near_frontier_stats_.best_primary_insert_delta << ","
+      << last_path_near_frontier_stats_.kept_ids << ","
+      << last_path_near_frontier_stats_.kept_cells << ","
+      << last_path_near_frontier_stats_.kept_first_hop_costs << ","
+      << last_path_near_frontier_stats_.kept_rejoin_costs << ","
+      << last_path_near_frontier_stats_.kept_insert_deltas << ","
+      << last_path_near_frontier_stats_.kept_forward_progresses << ","
+      << last_path_near_frontier_stats_.kept_lateral_offsets << ","
+      << last_path_near_frontier_stats_.kept_move_yaw_errors << ","
+      << last_path_near_frontier_stats_.kept_view_yaw_errors << ","
+      << last_path_near_frontier_stats_.kept_sop_entry_penalties << ","
+      << last_path_near_frontier_stats_.kept_selection_scores << ","
+      << path_near_extra_sop_penalty_ << ","
+      << last_path_near_frontier_stats_.primary_count + last_path_near_frontier_stats_.appended_count << ","
+      << refined_points.size() << ","
+      << selected_frontier_id << ","
+      << next_pos.x() << "," << next_pos.y() << "," << next_pos.z() << "," << next_yaw << ","
+      << pos.x() << "," << pos.y() << "," << pos.z() << "," << vel.norm() << ","
+      << (traj_success ? 1 : 0) << "\n";
+}
+
+int ExplorationManager::appendUniqueFrontiersForSOP(vector<int> &dst_ids,
+                                                    vector<Position> &dst_vps,
+                                                    const vector<int> &src_ids,
+                                                    const vector<Position> &src_vps) const {
+  // 只做 frontier_id 去重追加，不计算路径代价、不改变 frontier 数据、不重排 SOP 结果。
+  // dst_ids/dst_vps：primary frontier 集合；src_ids/src_vps：通过 path-near 筛选得到的 extra frontier 集合。
+  std::unordered_set<int> used_frontier_ids;
+  for (int fid : dst_ids) used_frontier_ids.insert(fid);
+
+  const int append_num = std::min(static_cast<int>(src_ids.size()),
+                                  static_cast<int>(src_vps.size()));
+  int appended_count = 0;
+  for (int i = 0; i < append_num; ++i) {
+    const int fid = src_ids[i];
+    if (used_frontier_ids.count(fid) > 0) continue;
+    dst_ids.push_back(fid);
+    dst_vps.push_back(src_vps[i]);
+    used_frontier_ids.insert(fid);
+    ++appended_count;
+  }
+  return appended_count;
+}
+
+void ExplorationManager::addCellAndNearbyToSet(int cell_id,
+                                               std::unordered_set<int> &cell_set) const {
+  // 把指定 cell 与它的 HGrid 几何邻接 cell 加入集合。
+  // 这里读取的是 UniformGrid::nearby_cells_ids_，不连接/断开任何 connectivity graph 边。
+  if (cell_id < 0 || cell_id >= hierarchical_grid_->getLayerNumCells(0)) return;
+  cell_set.insert(cell_id);
+
+  std::vector<int> nearby_cell_ids;
+  hierarchical_grid_->getLayerNearbyCellIds(0, cell_id, nearby_cell_ids);
+  for (int cid : nearby_cell_ids) {
+    if (cid < 0 || cid >= hierarchical_grid_->getLayerNumCells(0)) continue;
+    cell_set.insert(cid);
+  }
+}
+
+bool ExplorationManager::isPathNearExtraFrontier(int frontier_id) const {
+  // 本轮通过 collectPathNearExtraFrontiersForSOP 真正追加进 SOP 的 frontier，才会返回 true。
+  // 这个判断只用于 SOP 代价矩阵中识别 extra frontier。
+  return last_path_near_extra_frontier_ids_.count(frontier_id) > 0;
+}
+
+double ExplorationManager::pathNearExtraSopPenalty(int frontier_id) const {
+  // 非 extra frontier 不加任何额外惩罚，完全保持原始 FALCON/SOP 代价。
+  if (!isPathNearExtraFrontier(frontier_id)) return 0.0;
+
+  // extra frontier 的惩罚在 collectPathNearExtraFrontiersForSOP 中按 lateral/yaw/delta 预先计算。
+  // 如果极端情况下 map 中没有该 id，回退到基础惩罚，防止 extra 无惩罚抢主线。
+  auto it = last_path_near_extra_frontier_penalties_.find(frontier_id);
+  if (it == last_path_near_extra_frontier_penalties_.end()) return path_near_extra_sop_penalty_;
+
+  return it->second;
+}
+
+void ExplorationManager::collectPathNearExtraFrontiersForSOP(
+    const Vector3d &pos, const Vector3d &vel, const Vector3d &yaw, int current_cell_id,
+    int next_cell_id, int next_next_cell_id, const Position &raw_next_grid_pos,
+    const vector<int> &primary_frontier_ids, vector<int> &extra_frontier_ids,
+    vector<Position> &extra_frontier_vps) {
+  // v15 的核心变化：extra frontier 不再表示“顺手清理局部小 frontier”。
+  // 它只表示“沿 TSP/HGrid 主前进方向、几乎不用改变运动方向和观测 yaw 的前向机会 frontier”。
+  // 这样做的目的：保留你原本的提速直觉，即无人机可以继续向前走、不明显减速、不明显转头，
+  // 同时避免 extra frontier 在 SOP 中过度抢占 primary next-cell frontier，导致偏离 TSP 主路线。
+
+  extra_frontier_ids.clear();                         // 清空输出 extra frontier id，避免复用上轮结果。
+  extra_frontier_vps.clear();                         // 清空输出 extra viewpoint，保证 id 和 viewpoint 一一对应。
+  last_path_near_extra_frontier_ids_.clear();         // 清空本轮 extra id 集合，SOP 构图时重新写入。
+  last_path_near_extra_frontier_penalties_.clear();   // 清空本轮 extra 动态惩罚，防止旧 frontier penalty 污染本轮。
+  last_path_near_frontier_stats_ = PathNearFrontierPoolStats(); // 重置所有统计字段。
+  last_path_near_frontier_stats_.ros_time = ros::Time::now().toSec(); // 记录本轮 ROS 时间。
+  last_path_near_frontier_stats_.current_cell_id = current_cell_id;   // 记录当前 cell。
+  last_path_near_frontier_stats_.next_cell_id = next_cell_id;         // 记录 TSP/HGrid next cell。
+  last_path_near_frontier_stats_.next_next_cell_id = next_next_cell_id; // 记录 next-next cell。
+  last_path_near_frontier_stats_.primary_count = static_cast<int>(primary_frontier_ids.size()); // 记录 primary 数。
+
+  if (current_cell_id < 0 || current_cell_id >= hierarchical_grid_->getLayerNumCells(0)) {
+    ROS_WARN("[ForwardExtraFrontier] invalid current_cell_id=%d, skip", current_cell_id);
+    return;
+  }
+
+  // segment_vec 表示当前点指向 raw_next_grid_pos 的 TSP 主方向。
+  // 后续 forward/lateral/yaw 过滤都以这个方向为参考，而不是以“离当前点最近”为参考。
+  Eigen::Vector2d segment_vec(raw_next_grid_pos.x() - pos.x(), raw_next_grid_pos.y() - pos.y());
+  double segment_len = segment_vec.norm();
+  Eigen::Vector2d forward_dir;
+  double segment_yaw = yaw[0];
+  if (segment_len > 1e-3) {
+    forward_dir = segment_vec / segment_len;
+    segment_yaw = std::atan2(segment_vec.y(), segment_vec.x());
+  } else {
+    // raw_next_grid_pos 和 pos 几乎重合时，用当前 yaw 作为主方向，避免除 0。
+    forward_dir = Eigen::Vector2d(std::cos(yaw[0]), std::sin(yaw[0]));
+    segment_len = 1.0;
+    segment_yaw = yaw[0];
+  }
+
+  // C_base：当前状态直接去 raw_next_grid_pos 的真实运动代价，只计算一次。
+  // 每个 extra candidate 后面只计算 current->frontier 一次 A*，不再计算 frontier->raw_next 的第二次 A*。
+  vector<Position> path_to_next;
+  const double raw_next_yaw = headingYawForRefine(pos, raw_next_grid_pos, yaw[0]);
+  const double direct_to_next_cost = PathCostEvaluator::computeCost(
+      pos, raw_next_grid_pos, yaw[0], raw_next_yaw, vel, yaw[1], path_to_next);
+  last_path_near_frontier_stats_.direct_to_next_cost = direct_to_next_cost;
+
+  if (direct_to_next_cost >= path_near_unreachable_cost_) {
+    // 如果 TSP raw_next guide 本身不可达，那么 extra 的“顺着主线继续往前”定义就不可靠。
+    // 这里直接不加 extra，交回原始 fallback/重规划逻辑处理。
+    ROS_WARN("[ForwardExtraFrontier] direct raw_next is unreachable, skip extra pool");
+    return;
+  }
+
+  // used_frontier_ids 保存 primary frontier 和已扫描 frontier，避免同一个 frontier 重复进入候选。
+  std::unordered_set<int> used_frontier_ids;
+  double best_primary_first_hop = std::numeric_limits<double>::infinity();
+  for (int fid : primary_frontier_ids) {
+    used_frontier_ids.insert(fid);
+    if (fid < 0 || fid >= static_cast<int>(ed_->points_.size()) ||
+        fid >= static_cast<int>(ed_->yaws_.size())) {
+      continue;
+    }
+
+    vector<Position> primary_path;
+    const double c_in = PathCostEvaluator::computeCost(
+        pos, ed_->points_[fid], yaw[0], ed_->yaws_[fid], vel, yaw[1], primary_path);
+    if (c_in < path_near_unreachable_cost_) {
+      best_primary_first_hop = std::min(best_primary_first_hop, c_in);
+    }
+  }
+  if (!std::isfinite(best_primary_first_hop)) best_primary_first_hop = 0.0;
+  last_path_near_frontier_stats_.best_primary_first_hop_cost = best_primary_first_hop;
+  last_path_near_frontier_stats_.best_primary_insert_delta = best_primary_first_hop;
+
+  // 构造“前向 corridor”：只取 next、next-next 及其 nearby cells。
+  // 刻意不主动加入 current cell，是为了避免 extra frontier 退化成“当前 cell 小 frontier 清扫器”。
+  std::unordered_set<int> corridor_cell_set;
+  addCellAndNearbyToSet(next_cell_id, corridor_cell_set);
+  addCellAndNearbyToSet(next_next_cell_id, corridor_cell_set);
+  last_path_near_frontier_stats_.corridor_cell_count = static_cast<int>(corridor_cell_set.size());
+
+  const double max_forward_progress =
+      segment_len * path_near_max_forward_progress_ratio_ + path_near_max_forward_progress_extra_;
+
+  std::vector<PathNearFrontierCandidate> candidates;
+  for (int cid : corridor_cell_set) {
+    std::vector<int> cell_frontier_ids;
+    std::vector<Position> cell_frontier_vps;
+    hierarchical_grid_->getLayerCellFrontiers(0, cid, cell_frontier_ids, cell_frontier_vps);
+
+    for (int fid : cell_frontier_ids) {
+      ++last_path_near_frontier_stats_.scanned_count;
+
+      if (used_frontier_ids.count(fid) > 0) {
+        ++last_path_near_frontier_stats_.duplicate_reject_count;
+        continue;
+      }
+
+      if (fid < 0 || fid >= static_cast<int>(ed_->points_.size()) ||
+          fid >= static_cast<int>(ed_->yaws_.size())) {
+        ++last_path_near_frontier_stats_.invalid_reject_count;
+        continue;
+      }
+
+      int frontier_cell_id = cid;
+      if (fid >= 0 && fid < static_cast<int>(ed_->averages_.size())) {
+        frontier_cell_id = hierarchical_grid_->getLayerCellId(0, ed_->averages_[fid]);
+      }
+      if (frontier_cell_id == current_cell_id) {
+        ++last_path_near_frontier_stats_.current_cell_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      const Position &vp = ed_->points_[fid];
+      Eigen::Vector2d rel(vp.x() - pos.x(), vp.y() - pos.y());
+      const double rel_norm = rel.norm();
+      if (rel_norm < 1e-3) {
+        ++last_path_near_frontier_stats_.backward_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      const double forward_progress = rel.dot(forward_dir);
+      const Eigen::Vector2d lateral_vec = rel - forward_progress * forward_dir;
+      const double lateral_offset = lateral_vec.norm();
+
+      if (forward_progress < path_near_min_forward_progress_ ||
+          forward_progress > max_forward_progress) {
+        ++last_path_near_frontier_stats_.backward_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      if (lateral_offset > path_near_lateral_offset_thresh_) {
+        ++last_path_near_frontier_stats_.lateral_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      const double move_yaw = std::atan2(rel.y(), rel.x());
+      const double move_yaw_error = std::abs(yawDiffForEOWI(move_yaw, segment_yaw));
+      if (move_yaw_error > path_near_move_yaw_thresh_) {
+        ++last_path_near_frontier_stats_.move_yaw_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      const double view_yaw_error_to_current = std::abs(yawDiffForEOWI(ed_->yaws_[fid], yaw[0]));
+      const double view_yaw_error_to_segment = std::abs(yawDiffForEOWI(ed_->yaws_[fid], segment_yaw));
+      const double view_yaw_error = std::min(view_yaw_error_to_current, view_yaw_error_to_segment);
+      if (view_yaw_error > path_near_view_yaw_thresh_) {
+        ++last_path_near_frontier_stats_.view_yaw_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      // 每个候选只在这里跑一次真实 A*：current -> frontier viewpoint。
+      vector<Position> path_in;
+      const double c_in = PathCostEvaluator::computeCost(
+          pos, vp, yaw[0], ed_->yaws_[fid], vel, yaw[1], path_in);
+      if (c_in >= path_near_unreachable_cost_) {
+        ++last_path_near_frontier_stats_.unreachable_in_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+      if (c_in > path_near_first_hop_cost_thresh_) {
+        ++last_path_near_frontier_stats_.first_hop_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      // frontier -> raw_next_grid_pos 不再跑第二次 A*。
+      // 使用 XY 几何距离作为 C_out_est，只作为轻量回接估计和日志，不作为严格可达性证明。
+      const double rejoin_est = (raw_next_grid_pos - vp).head<2>().norm();
+      const double delta_est = c_in + path_near_rejoin_est_weight_ * rejoin_est - direct_to_next_cost;
+      if (delta_est > path_near_insert_delta_thresh_) {
+        ++last_path_near_frontier_stats_.insert_abs_reject_count;
+        used_frontier_ids.insert(fid);
+        continue;
+      }
+
+      PathNearFrontierCandidate candidate;
+      candidate.frontier_id = fid;
+      candidate.source_cell_id = frontier_cell_id;
+      candidate.viewpoint = vp;
+      candidate.first_hop_cost = c_in;
+      candidate.rejoin_cost = rejoin_est;
+      candidate.insert_delta = delta_est;
+      candidate.forward_progress = forward_progress;
+      candidate.lateral_offset = lateral_offset;
+      candidate.move_yaw_error = move_yaw_error;
+      candidate.view_yaw_error = view_yaw_error;
+      candidate.sop_entry_penalty =
+          path_near_extra_sop_penalty_
+          + path_near_lateral_penalty_weight_ * lateral_offset
+          + path_near_move_yaw_penalty_weight_ * move_yaw_error
+          + path_near_view_yaw_penalty_weight_ * view_yaw_error
+          + path_near_delta_penalty_weight_ * std::max(0.0, delta_est);
+      candidate.selection_score =
+          c_in
+          + 0.50 * std::max(0.0, delta_est)
+          + path_near_lateral_penalty_weight_ * lateral_offset
+          + path_near_move_yaw_penalty_weight_ * move_yaw_error
+          + path_near_view_yaw_penalty_weight_ * view_yaw_error;
+      candidates.push_back(candidate);
+      used_frontier_ids.insert(fid);
+    }
+  }
+
+  std::sort(candidates.begin(), candidates.end(),
+            [](const PathNearFrontierCandidate &a, const PathNearFrontierCandidate &b) {
+              if (std::abs(a.selection_score - b.selection_score) > 1e-6)
+                return a.selection_score < b.selection_score;
+              if (std::abs(a.move_yaw_error - b.move_yaw_error) > 1e-6)
+                return a.move_yaw_error < b.move_yaw_error;
+              return a.first_hop_cost < b.first_hop_cost;
+            });
+
+  last_path_near_frontier_stats_.accepted_count = static_cast<int>(candidates.size());
+  const int keep_num = std::min(static_cast<int>(candidates.size()),
+                                max_path_near_extra_frontier_num_);
+  last_path_near_frontier_stats_.kept_count = keep_num;
+
+  std::ostringstream kept_ids, kept_cells, kept_cin, kept_cout, kept_delta;
+  std::ostringstream kept_forward, kept_lateral, kept_move_yaw, kept_view_yaw;
+  std::ostringstream kept_penalty, kept_score;
+  for (int i = 0; i < keep_num; ++i) {
+    extra_frontier_ids.push_back(candidates[i].frontier_id);
+    extra_frontier_vps.push_back(candidates[i].viewpoint);
+    last_path_near_extra_frontier_ids_.insert(candidates[i].frontier_id);
+    last_path_near_extra_frontier_penalties_[candidates[i].frontier_id] =
+        candidates[i].sop_entry_penalty;
+
+    if (i > 0) {
+      kept_ids << "|";
+      kept_cells << "|";
+      kept_cin << "|";
+      kept_cout << "|";
+      kept_delta << "|";
+      kept_forward << "|";
+      kept_lateral << "|";
+      kept_move_yaw << "|";
+      kept_view_yaw << "|";
+      kept_penalty << "|";
+      kept_score << "|";
+    }
+    kept_ids << candidates[i].frontier_id;
+    kept_cells << candidates[i].source_cell_id;
+    kept_cin << std::fixed << std::setprecision(3) << candidates[i].first_hop_cost;
+    kept_cout << std::fixed << std::setprecision(3) << candidates[i].rejoin_cost;
+    kept_delta << std::fixed << std::setprecision(3) << candidates[i].insert_delta;
+    kept_forward << std::fixed << std::setprecision(3) << candidates[i].forward_progress;
+    kept_lateral << std::fixed << std::setprecision(3) << candidates[i].lateral_offset;
+    kept_move_yaw << std::fixed << std::setprecision(3) << candidates[i].move_yaw_error;
+    kept_view_yaw << std::fixed << std::setprecision(3) << candidates[i].view_yaw_error;
+    kept_penalty << std::fixed << std::setprecision(3) << candidates[i].sop_entry_penalty;
+    kept_score << std::fixed << std::setprecision(3) << candidates[i].selection_score;
+  }
+
+  last_path_near_frontier_stats_.kept_ids = kept_ids.str();
+  last_path_near_frontier_stats_.kept_cells = kept_cells.str();
+  last_path_near_frontier_stats_.kept_first_hop_costs = kept_cin.str();
+  last_path_near_frontier_stats_.kept_rejoin_costs = kept_cout.str();
+  last_path_near_frontier_stats_.kept_insert_deltas = kept_delta.str();
+  last_path_near_frontier_stats_.kept_forward_progresses = kept_forward.str();
+  last_path_near_frontier_stats_.kept_lateral_offsets = kept_lateral.str();
+  last_path_near_frontier_stats_.kept_move_yaw_errors = kept_move_yaw.str();
+  last_path_near_frontier_stats_.kept_view_yaw_errors = kept_view_yaw.str();
+  last_path_near_frontier_stats_.kept_sop_entry_penalties = kept_penalty.str();
+  last_path_near_frontier_stats_.kept_selection_scores = kept_score.str();
+
+  ROS_INFO("[ForwardExtraFrontier] current=%d next=%d next_next=%d corridor_cells=%d primary=%d C_base=%.3f best_primary_cin=%.3f scanned=%d accepted=%d kept=%d",
+           current_cell_id, next_cell_id, next_next_cell_id,
+           last_path_near_frontier_stats_.corridor_cell_count,
+           last_path_near_frontier_stats_.primary_count,
+           last_path_near_frontier_stats_.direct_to_next_cost,
+           last_path_near_frontier_stats_.best_primary_first_hop_cost,
+           last_path_near_frontier_stats_.scanned_count,
+           last_path_near_frontier_stats_.accepted_count,
+           last_path_near_frontier_stats_.kept_count);
+  ROS_INFO("[ForwardExtraFrontier] reject dup=%d invalid=%d current_cell=%d back=%d lateral=%d move_yaw=%d view_yaw=%d unreachable_in=%d first_hop=%d delta=%d kept_ids=[%s] forward=[%s] lateral=[%s] move_yaw=[%s] view_yaw=[%s] penalty=[%s] score=[%s]",
+           last_path_near_frontier_stats_.duplicate_reject_count,
+           last_path_near_frontier_stats_.invalid_reject_count,
+           last_path_near_frontier_stats_.current_cell_reject_count,
+           last_path_near_frontier_stats_.backward_reject_count,
+           last_path_near_frontier_stats_.lateral_reject_count,
+           last_path_near_frontier_stats_.move_yaw_reject_count,
+           last_path_near_frontier_stats_.view_yaw_reject_count,
+           last_path_near_frontier_stats_.unreachable_in_reject_count,
+           last_path_near_frontier_stats_.first_hop_reject_count,
+           last_path_near_frontier_stats_.insert_abs_reject_count,
+           last_path_near_frontier_stats_.kept_ids.c_str(),
+           last_path_near_frontier_stats_.kept_forward_progresses.c_str(),
+           last_path_near_frontier_stats_.kept_lateral_offsets.c_str(),
+           last_path_near_frontier_stats_.kept_move_yaw_errors.c_str(),
+           last_path_near_frontier_stats_.kept_view_yaw_errors.c_str(),
+           last_path_near_frontier_stats_.kept_sop_entry_penalties.c_str(),
+           last_path_near_frontier_stats_.kept_selection_scores.c_str());
+}
+
+double ExplorationManager::headingYawForRefine(const Vector3d &from, const Vector3d &to,
+                                                double fallback_yaw) {
+  // 计算 from 指向 to 的平面航向，用于 refineLocalTourHGrid 的末端连接。
+  // 如果两点几乎重合，则返回 fallback_yaw，避免 atan2(0,0) 的不稳定。
+  const Vector3d diff = to - from;
+  if (diff.head<2>().norm() < 1e-3) return fallback_yaw;
+  return std::atan2(diff.y(), diff.x());
 }
 
 void ExplorationManager::initialize(ros::NodeHandle &nh) {
@@ -93,6 +555,10 @@ void ExplorationManager::initialize(ros::NodeHandle &nh) {
   // Initialize hierarchical grid
   hierarchical_grid_.reset(new HierarchicalGrid(nh, map_server_));
 
+  // 初始化 v14 path-near frontier augmented SOP 的 CSV 日志。
+  // 日志只用于评估 extra frontier 候选扩展是否生效，不参与规划决策。
+  initV14PathNearCsv();
+
   // Get cell heights from hierarchical grid and set in frontier finder
   std::vector<double> cell_heights;
   hierarchical_grid_->getLayerCellHeights(0, cell_heights);
@@ -127,7 +593,6 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
   // Do global and local tour planning and retrieve the next viewpoint
   Vector3d next_pos;
   double next_yaw;
-
   // Update hierarchical grid mapping information: CCL decomposition and centering
   t1 = ros::Time::now();
   hierarchical_grid_->updateHierarchicalGridFromVoxelMap(ed_->update_bbox_min_,
@@ -195,7 +660,16 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
     ed_->grid_tour2_.push_back(pos);
     ed_->grid_tour2_.push_back(hierarchical_grid_->getLayerCellCenters(
         0, cost_mat_id_to_cell_center_id[1].first, cost_mat_id_to_cell_center_id[1].second));
+
+    // 两节点场景也需要同步 cell/center id。
+    // 原始代码只写 next_cell_id，没有写 next_center_id / grid_tour2_cell_centers_id_，
+    // 后面 getLayerCellCenterType(next_cell_id,next_center_id) 可能拿到 -1。
     next_cell_id = cost_mat_id_to_cell_center_id[1].first;
+    next_cell_id_grid_tour2 = next_cell_id;
+    next_center_id = cost_mat_id_to_cell_center_id[1].second;
+    ed_->grid_tour2_cell_centers_id_.clear();
+    ed_->grid_tour2_cell_centers_id_.push_back(make_pair(-1, -1));
+    ed_->grid_tour2_cell_centers_id_.push_back(make_pair(next_cell_id, next_center_id));
 
     grid_tour2_cost.clear();
     grid_tour2_cost.push_back(cost_matrix2(0, 1));
@@ -336,39 +810,54 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
         next_cell_id, frontier_ids_no_tsp_string.c_str());
   }
 
-  // Check current cell id and next cell id
-  int current_cell_id;
-  bool flag_different_current_next = false;
-  current_cell_id = hierarchical_grid_->getLayerCellId(0, pos);
-  if (current_cell_id != next_cell_id) {
-    flag_different_current_next = true;
+  // ========================== v15 Forward-Aligned Extra Frontier SOP ==========================
+  // 你的原始意图不是“清理顺手小 frontier”，而是：
+  // 当前 cell 里有 frontier 时，有些前方邻近 cell 的 frontier 几乎不用调整 yaw，
+  // 无人机继续向前走就能看见，选择它可以减少减速/转头，从而缩短完整探索时间。
+  //
+  // 旧版 path-near extra frontier 的问题：
+  //   1) corridor 里包含 current/nearby cell，容易把局部小 frontier 当成 extra；
+  //   2) extra 只靠插入代价进入 SOP，仍可能抢走 TSP/HGrid 主路线；
+  //   3) extra 可能横向偏移较大或 yaw 差较大，导致轨迹硬转，反而留下极小未探索区域。
+  //
+  // 本版把 extra frontier 收紧为 Forward-Aligned Extra Frontier：
+  //   1) primary frontier 仍然来自 next cell / next center，是主候选；
+  //   2) extra 候选只从 next、next-next 及其 nearby cells 来，不主动加入 current cell；
+  //   3) 每个 extra candidate 只跑一次 current->frontier A*；
+  //   4) frontier->raw_next 只用几何回接估计，避免每个候选跑两次 A*；
+  //   5) 必须满足前向投影、横向偏移、运动 yaw、观测 yaw 四个约束；
+  //   6) 每轮最多加入 1 个 extra，且进入 extra 的 SOP 边会加动态惩罚，防止偏离 TSP 主线。
+  const int current_cell_id = hierarchical_grid_->getLayerCellId(0, pos);
+  const Position raw_next_grid_pos = (ed_->grid_tour2_.size() > 1) ? ed_->grid_tour2_[1] : pos;
+  // next_grid_pos 是 refineLocalTourHGrid 的末端引导点。
+  // 原始代码通常在 SOP path 遇到下一个 CP 时更新它；这里先设为 raw next guide，
+  // 防止极端情况下 sop_path 只返回 frontier、没有遇到 CP 时 next_grid_pos 未初始化。
+  next_grid_pos = raw_next_grid_pos;
+  const int raw_next_next_cell_id =
+      (ed_->grid_tour2_cell_centers_id_.size() > 2) ? ed_->grid_tour2_cell_centers_id_[2].first : -1;
 
+  if (current_cell_id != next_cell_id) {
     ROS_WARN("[ExplorationManager] Current cell id: %d, next cell id: %d", current_cell_id,
              next_cell_id);
-
-    // If different, frontiers in current cell is also needed to be considered into CP
-    // Two step:
-    // 1. add frontiers into sop problems (easy)
-    // 2. remove current cell centers from cp (hard)
-    vector<int> frontier_ids_current;
-    vector<Position> frontiers_vps_current;
-    hierarchical_grid_->getLayerCellFrontiers(0, current_cell_id, frontier_ids_current,
-                                              frontiers_vps_current);
-    frontier_ids_no_tsp.insert(frontier_ids_no_tsp.end(), frontier_ids_current.begin(),
-                               frontier_ids_current.end());
-    frontiers_vps.insert(frontiers_vps.end(), frontiers_vps_current.begin(),
-                         frontiers_vps_current.end());
-
-    string frontier_ids_current_string;
-    for (auto id : frontier_ids_current) {
-      frontier_ids_current_string += std::to_string(id) + ", ";
-    }
-    ROS_INFO("[ExplorationManager] Current cell id: %d, Frontier ids no tsp include "
-             "unreachable: %s",
-             current_cell_id, frontier_ids_current_string.c_str());
   }
 
+  vector<int> extra_frontier_ids;
+  vector<Position> extra_frontier_vps;
+  collectPathNearExtraFrontiersForSOP(pos, vel, yaw, current_cell_id, next_cell_id,
+                                      raw_next_next_cell_id, raw_next_grid_pos,
+                                      frontier_ids_no_tsp, extra_frontier_ids,
+                                      extra_frontier_vps);
+  // 注意：collectPathNearExtraFrontiersForSOP 只产生候选，不修订 SOP 结果。
+  // 真正的融合发生在下一行：把 extra frontier 正式追加进 SOP frontier 节点集合。
+
+  last_path_near_frontier_stats_.appended_count = appendUniqueFrontiersForSOP(
+      frontier_ids_no_tsp, frontiers_vps, extra_frontier_ids, extra_frontier_vps);
+
   frontier_ids = frontier_ids_no_tsp;
+  // frontier_ids 是后续 SOP 代价矩阵 tmp1/tmp2/tmp3 的唯一 frontier 节点来源。
+  // 因此 path-near extra frontier 在这里完成“进入 SOP”，不是 solveSOP 后处理。
+  // frontier_ids 是后续 SOP 代价矩阵 tmp1/tmp2/tmp3 的唯一 frontier 节点来源。
+  // 因此 local frontier 在这里完成“融合进 SOP”，不是在 solveSOP 之后修正结果。
 
   // Deploy new CP strategy with frontiers
   // TODO: insert frontier viewpoints into CP
@@ -423,8 +912,11 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
             cost *= ep_->unknown_penalty_factor_;
           }
 
-          cost_matrix_tmp1(i, j) = cost;
-          cost_matrix_tmp1(j, i) = cost;
+          // frontier_i -> frontier_j 的边，目标是 frontier_j；若 j 是 extra，则只在进入 j 时加动态惩罚。
+          // frontier_j -> frontier_i 的边，目标是 frontier_i；若 i 是 extra，则只在进入 i 时加动态惩罚。
+          // 这样可以抑制 extra 被 SOP 过度插入，同时不惩罚 extra 回到主线/普通 frontier 的离开动作。
+          cost_matrix_tmp1(i, j) = cost + pathNearExtraSopPenalty(frontier_ids[j]);
+          cost_matrix_tmp1(j, i) = cost + pathNearExtraSopPenalty(frontier_ids[i]);
 
           // CHECK_LT(cost, 499.0) << "Cost from frontier " << frontier_ids[i] << " to "
           //                       << frontier_ids[j] << " is high (unreachable)";
@@ -454,21 +946,35 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
           //          frontier_ids[i], j, cell_center_id_pair.first, cell_center_id_pair.second);
         } else {
           if (j == 0) {
-            // Current position, add yaw cost
+            // j==0 对应 CP_0，也就是当前无人机位置。
+            // cost1 属于 cost_matrix_tmp2，语义是 frontier_i -> current_pos，用于 SOP 中 frontier 回到 CP 的边。
             cost1 = PathCostEvaluator::computeCost(ed_->points_[frontier_ids[i]],
                                                    ed_->grid_tour2_[j], ed_->yaws_[frontier_ids[i]],
                                                    yaw[0], Vector3d::Zero(), 0.0, path);
-            cost2 = cost1;
+            path.clear();
+
+            // cost2 属于 cost_matrix_tmp3，语义是 current_pos -> frontier_i。
+            // 原代码直接 cost2=cost1，会把 frontier->current 当成 current->frontier，丢掉当前线速度方向影响。
+            // 这里复用已有 PathCostEvaluator::computeCost，不新增距离/yaw/速度代价，只按正确方向调用一次。
+            cost2 = PathCostEvaluator::computeCost(pos, ed_->points_[frontier_ids[i]], yaw[0],
+                                                   ed_->yaws_[frontier_ids[i]], vel, yaw[1], path);
+            path.clear();
+
+            // 注意：v13 不再在 SOP 层加入 active goal bonus / goal jump penalty。
+            // SOP 只修正 current->frontier 的方向性；不叠加 buffer/迟滞，避免和原始 SOP 代价重复。
           } else {
             // Nodes on CP add estimated yaw cost
             Eigen::Vector3d cp_yaw_dir =
                 (j == ed_->grid_tour2_.size() - 1)
-                    ? (ed_->grid_tour2_[j] - ed_->grid_tour2_[j - 1]).normalized()
-                    : (ed_->grid_tour2_[j + 1] - ed_->grid_tour2_[j]).normalized();
+                    ? (ed_->grid_tour2_[j] - ed_->grid_tour2_[j - 1])
+                    : (ed_->grid_tour2_[j + 1] - ed_->grid_tour2_[j]);
             cp_yaw_dir.z() = 0.0;
-            cp_yaw_dir.normalized();
 
-            double yaw_cp = atan2(cp_yaw_dir[1], cp_yaw_dir[0]);
+            double yaw_cp = yaw[0];
+            if (cp_yaw_dir.head<2>().norm() > 1e-3) {
+              cp_yaw_dir.normalize();
+              yaw_cp = atan2(cp_yaw_dir[1], cp_yaw_dir[0]);
+            }
 
             // ed_->yaws_[frontier_ids[i]] to vp_yaw_dir
             Eigen::Vector3d vp_yaw_dir = Eigen::Vector3d(cos(ed_->yaws_[frontier_ids[i]]),
@@ -496,8 +1002,11 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
             //                        << " is high (unreachable)";
           }
         }
+        // target-dependent extra penalty：只有 CP -> extra frontier 的“进入 extra”边加惩罚。
+        // frontier -> CP 的 cost1 不加惩罚，因为回到 coverage path 主线不应该被额外变贵。
+        // 这样可以解决旧版 extra frontier 过度被 SOP 重视、偏离 TSP 主路线的问题。
         cost_matrix_tmp2(i, j) = cost1;
-        cost_matrix_tmp3(j, i) = cost2;
+        cost_matrix_tmp3(j, i) = cost2 + pathNearExtraSopPenalty(frontier_ids[i]);
       }
     }
     PathCostEvaluator::astar_->setProfile(Astar::PROFILE::DEFAULT);
@@ -506,7 +1015,10 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
     ROS_INFO("[ExplorationManager] SOP cost matrix time: %.2f ms",
              sop_cost_matrix_time * 1000.0);
 
-    int scale_factor = 10; // sop cost matrix scale factor from double to int
+    // scale_factor 保持原始值 10，不在本版改成 100。
+    // 原因：SOP solver 使用 int 矩阵，原代码后续还有 10000 截断和 -1 禁止边语义；
+    // 直接放大到 100 可能扩大整数边权范围并改变 solver 行为，本版先修正方向代价和序列惯性，避免引入额外变量。
+    int scale_factor = 10; // SOP 代价从 double 转 int 的原始缩放因子，本版保持不变以降低风险。
     Eigen::MatrixXi cost_matrix_sop =
         Eigen::MatrixXi::Zero(ed_->grid_tour2_.size() + frontier_ids.size(),
                               ed_->grid_tour2_.size() + frontier_ids.size());
@@ -554,6 +1066,9 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
                           ed_->grid_tour2_.size()) = (cost_matrix_tmp2 * scale_factor).cast<int>();
     cost_matrix_sop.block(0, ed_->grid_tour2_.size(), ed_->grid_tour2_.size(),
                           frontier_ids.size()) = (cost_matrix_tmp3 * scale_factor).cast<int>();
+
+    // v13 说明：这里不再加入 frontier-frontier 的跨帧反序硬禁止。
+    // 原始 CP/grid_tour 的前后顺序约束仍保留；frontier/viewpoint 的跨帧稳定性改由 stable refine 在 viewpoint 层处理。
 
     // Change element in cost_matrix_sop if > 10000 then change to 10000
     for (int i = 0; i < cost_matrix_sop.rows(); ++i) {
@@ -822,46 +1337,24 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
     ROS_INFO("[ExplorationManager] Frontier id: %d,  #n_points: %d, #n_yaws: %d",
              frontier_ids[0], ed_->n_points_[0].size(), ed_->n_yaws_[0].size());
 
-    // if (ed_->grid_ids_.size() <= 1) {
-    if (ed_->grid_tour2_.size() <= 2) { // Only current position and next cell center
-      // next_pos = ed_->points_[frontier_ids[0]];
-      // next_yaw = ed_->yaws_[frontier_ids[0]];
+    // 单 frontier 也统一进入原始 refineLocalTourHGrid：
+    // 1) 单层图会在该 frontier 的多个 viewpoint 中选一个；
+    // 2) 第一跳使用 current_pos/current_vel/current_yaw；
+    // 3) 末端边使用 next_grid_pos 的航向提示，避免短距离内选到 yaw 很差的 viewpoint。
+    vector<double> refined_yaws;
+    refineLocalTourHGrid(pos, vel, yaw, next_grid_pos, ed_->n_points_, ed_->n_yaws_,
+                         ed_->refined_points_, refined_yaws);
+    ROS_INFO("[ExplorationManager] Refined points for single frontier: %d",
+             ed_->refined_points_.size());
 
-      // Only one grid is assigned
-      // frontier_ids has the only frontier in the grid, find the min cost viewpoint for it
-      double min_cost = 100000;
-      int min_cost_id = -1;
-      vector<Vector3d> tmp_path;
-      for (int i = 0; i < ed_->n_points_[0].size(); ++i) {
-        auto tmp_cost = PathCostEvaluator::computeCost(pos, ed_->n_points_[0][i], yaw[0],
-                                                       ed_->n_yaws_[0][i], vel, yaw[1], tmp_path);
-        if (tmp_cost < min_cost) {
-          min_cost = tmp_cost;
-          min_cost_id = i;
-        }
-      }
-      next_pos = ed_->n_points_[0][min_cost_id];
-      next_yaw = ed_->n_yaws_[0][min_cost_id];
-
+    if (ed_->refined_points_.empty()) {
+      // 如果 refine 失败，回退到该 frontier 的原始 top viewpoint，保持原系统可用性。
+      next_pos = ed_->points_[frontier_ids[0]];
+      next_yaw = ed_->yaws_[frontier_ids[0]];
     } else {
-      // ed_->grid_ids_.size() >= 2
-      // ed_->grid_tour_.size() >= 3
-      // More than one grid, the next grid is considered for path planning
-      Eigen::Vector3d grid_pos;
-      double grid_yaw;
-
-      vector<double> refined_yaws;
-      refineLocalTourHGrid(pos, vel, yaw, next_grid_pos, ed_->n_points_, ed_->n_yaws_,
-                           ed_->refined_points_, refined_yaws);
-      ROS_INFO("[ExplorationManager] Refined points: %d", ed_->refined_points_.size());
-      if (ed_->refined_points_.empty()) {
-        // No refined points, use the first viewpoint
-        next_pos = ed_->points_[frontier_ids[0]];
-        next_yaw = ed_->yaws_[frontier_ids[0]];
-      } else {
-        next_pos = ed_->refined_points_[0];
-        next_yaw = refined_yaws[0];
-      }
+      // refine 输出的第一个 viewpoint 是本轮真正送给轨迹规划的目标点。
+      next_pos = ed_->refined_points_[0];
+      next_yaw = refined_yaws[0];
     }
     ed_->refined_points_ = {next_pos};
     ed_->refined_views_ = {next_pos + 2.0 * Vector3d(cos(next_yaw), sin(next_yaw), 0)};
@@ -909,17 +1402,24 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
     refineLocalTourHGrid(pos, vel, yaw, next_grid_pos, ed_->n_points_, ed_->n_yaws_,
                          ed_->refined_points_, refined_yaws);
     if (ed_->refined_points_.empty()) {
-      // No refined points, use the first viewpoint
+      // refine 没有输出可用 viewpoint 时，回退到 SOP 第一 frontier 的原始 viewpoint。
       next_pos = ed_->points_[frontier_ids[0]];
       next_yaw = ed_->yaws_[frontier_ids[0]];
+      ed_->refined_points_ = {next_pos};
+      refined_yaws = {next_yaw};
+      if (ed_->refined_ids_.empty()) ed_->refined_ids_ = {frontier_ids[0]};
     } else {
+      // refineLocalTourHGrid 在分层图中同时考虑 current->viewpoint、viewpoint->viewpoint、viewpoint->next_grid_pos。
+      // 这里仍然只把 refined 序列的第一个 viewpoint 作为本轮硬目标，保持滚动规划安全性。
       next_pos = ed_->refined_points_[0];
       next_yaw = refined_yaws[0];
     }
 
-    next_next_pos = ed_->refined_points_[1];
-    next_next_yaw = refined_yaws[1];
-    enable_next_next_pos = true;
+    if (ed_->refined_points_.size() > 1 && refined_yaws.size() > 1) {
+      next_next_pos = ed_->refined_points_[1];
+      next_next_yaw = refined_yaws[1];
+      enable_next_next_pos = true;
+    }
 
     // // HACK Code, to bypass the refinement
     // next_pos = ed_->points_[frontier_ids[0]];
@@ -970,7 +1470,11 @@ int ExplorationManager::planExploreMotionHGrid(const Vector3d &pos, const Vector
   // 如果 EOWI 成功，则使用 current->inserted_wp->local_goal 的 merged A* path 生成 B-spline；
   // 如果 EOWI 失败，则使用原始 base_local_path 生成 B-spline；
   // 极端失败时直接返回 FAIL，不再调用 planTrajToView()，避免重复 A* 和旧逻辑覆盖。
-  if (planTrajWithEOWIOrFallback(pos, vel, acc, yaw, next_pos, next_yaw) == FAIL) {
+  const EXPL_RESULT traj_result = planTrajWithEOWIOrFallback(pos, vel, acc, yaw, next_pos, next_yaw);
+  // 每轮都写一行 CSV：即使轨迹失败，也能知道 path-near pool/SOP/refine 给出的目标是什么。
+  writeV14PathNearCsvRow(pos, vel, next_pos, next_yaw, ed_->refined_ids_, ed_->refined_points_,
+                          traj_result != FAIL);
+  if (traj_result == FAIL) {
     return FAIL;
   }
 
@@ -1646,9 +2150,12 @@ void ExplorationManager::refineLocalTourHGrid(
       bool isAllInf = true;
       for (unsigned int j = 0; j < n_points[i].size(); ++j) {
         vector<Position> tmp_path;
+        const double next_yaw_hint = headingYawForRefine(n_points[i][j], next_pos, n_yaws[i][j]);
+        // 原始代码这里把终点 yaw 固定为 0.0，容易让短距离小区域选到 yaw 很不顺的 viewpoint。
+        // 这里改成“从当前候选 viewpoint 指向 next_grid_pos 的航向”，让 viewpoint 选择同时考虑下一段连接方向。
         cost_matrix[dim - n_points[i].size() - 1 + j][dim - 1] =
-            PathCostEvaluator::computeCostUnknown(n_points[i][j], next_pos, n_yaws[i][j], 0.0,
-                                                  Vector3d::Zero(), 0.0, tmp_path);
+            PathCostEvaluator::computeCostUnknown(n_points[i][j], next_pos, n_yaws[i][j],
+                                                  next_yaw_hint, Vector3d::Zero(), 0.0, tmp_path);
         if (cost_matrix[dim - n_points[i].size() - 1 + j][dim - 1] < 1000.0)
           isAllInf = false;
       }

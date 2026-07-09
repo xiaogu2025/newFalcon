@@ -391,6 +391,15 @@ public:
                                    std::vector<Position> &frontier_vps) {
     uniform_grids_[level].getCellCenterFrontiers(cell_id, center_id, frontier_ids, frontier_vps);
   }
+
+  // getLayerNearbyCellIds：把 UniformGrid 已有的 nearby_cells_ids_ 暴露给 ExplorationManager。
+  // 这个接口不新建连接关系，也不修改 connectivity_graph_；它只读取 HGrid 初始化时建立的拓扑邻接 cell。
+  // v14 local frontier pool 用它定义“当前位置附近”的候选 cell，避免使用欧氏距离半径筛选 frontier。
+  void getLayerNearbyCellIds(const int &level, const int &cell_id,
+                             std::vector<int> &nearby_cell_ids) {
+    uniform_grids_[level].getNearbyCellIds(cell_id, nearby_cell_ids);
+  }
+
   void getLayerPositionCellCenterId(const int &level, const Position &pos, int &cell_id,
                                     int &center_id) {
     uniform_grids_[level].positionToGridCellCenterId(pos, cell_id, center_id);
