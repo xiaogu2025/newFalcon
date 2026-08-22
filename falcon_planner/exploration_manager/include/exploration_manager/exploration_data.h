@@ -45,6 +45,19 @@ struct ExplorationData {
   vector<vector<Vector3d>> dormant_frontiers_;
   vector<vector<Vector3d>> tiny_frontiers_;
   vector<pair<Vector3d, Vector3d>> frontier_boxes_;
+
+  // ========================== 区域感知 viewpoint 调试数据 ==========================
+  // frontier_region_types_：每个有效 frontier 的区域类型，0=large，1=small，2=small_group，3=dormant。
+  vector<int> frontier_region_types_;
+  // frontier_point_nums_：每个有效 frontier 的原始点数，用于判断小区域和离线分析残留规模。
+  vector<int> frontier_point_nums_;
+  // frontier_bbox_diags_：每个有效 frontier 的 bbox 对角线长度，用于判断是否小于 FOV 可快速覆盖。
+  vector<double> frontier_bbox_diags_;
+  // frontier_small_group_ids_：每个有效 frontier 的小区域 group id；-1 表示没有进入集中探索 group。
+  vector<int> frontier_small_group_ids_;
+  // frontier_small_group_sizes_：每个有效 frontier 所属 group 的大小；大区域或单独小区域通常为 1。
+  vector<int> frontier_small_group_sizes_;
+
   vector<Vector3d> points_;
   vector<Vector3d> averages_;
   vector<Vector3d> views_;

@@ -616,7 +616,7 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
                                  PlanningVisualization::PUBLISHER::DEBUG);
       }
 
-      if (expl_manager_->updateFrontierStruct(fd_->odom_pos_) != 0) {
+      if (expl_manager_->updateFrontierStruct(fd_->odom_pos_, fd_->odom_yaw_) != 0) {
         // Update frontier and plan new motion
         thread vis_thread(&ExplorationFSM::visualize, this);
         vis_thread.detach();
@@ -863,7 +863,7 @@ void ExplorationFSM::frontierCallback(const ros::TimerEvent &e) {
     auto ft = expl_manager_->frontier_finder_;
     auto ed = expl_manager_->ed_;
     ft->searchFrontiers();
-    ft->computeFrontiersToVisit();
+    ft->computeFrontiersToVisitRegionAware(fd_->odom_pos_, fd_->odom_yaw_); // 使用区域感知 viewpoint 更新；传入当前 yaw 以支持小区域少转头评分。
 
     Position update_bbox_min, update_bbox_max;
     ft->getUpdateBBox(update_bbox_min, update_bbox_max);
@@ -874,7 +874,11 @@ void ExplorationFSM::frontierCallback(const ros::TimerEvent &e) {
     ft->getDormantFrontiers(ed->dormant_frontiers_);
     ft->getTinyFrontiers(ed->tiny_frontiers_);
     ft->getFrontierBoxes(ed->frontier_boxes_);
-    ft->getTopViewpointsInfo(fd_->odom_pos_, ed->points_, ed->yaws_, ed->averages_);
+    ft->getFrontierRegionTypes(ed->frontier_region_types_); // 保存每个 frontier 的 large/small/small_group 类型。
+    ft->getFrontierRegionScalars(ed->frontier_point_nums_, ed->frontier_bbox_diags_); // 保存点数和 bbox 尺寸，供日志和后续 TSP 分段使用。
+    ft->getFrontierSmallGroupInfo(ed->frontier_small_group_ids_, ed->frontier_small_group_sizes_); // 保存小区域集中探索 group 信息。
+    ft->getTopViewpointsInfoRegionAware(fd_->odom_pos_, fd_->odom_yaw_,
+                                        ed->points_, ed->yaws_, ed->averages_); // 输出区域感知排序后的代表 viewpoint，接口仍保持 points/yaws/averages。
 
     double map_resolution = planner_manager_->map_server_->getResolution();
     if (map_resolution > 0.1) {

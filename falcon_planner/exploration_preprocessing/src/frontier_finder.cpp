@@ -1,5 +1,15 @@
 #include <Eigen/Eigenvalues>
+
+#include <algorithm>   // std::sort / std::min / std::max，用于候选排序和阈值保护。
 #include <pcl/filters/voxel_grid.h>
+
+#include <cstdlib>    // std::getenv / std::system，用于日志目录创建。
+#include <fstream>    // std::ofstream，用于小区域 viewpoint CSV 日志。
+#include <functional> // std::function，用于小区域 group 并查集 find 函数。
+#include <iomanip>    // std::setprecision，用于 CSV 数值格式。
+#include <limits>     // std::numeric_limits，用于安全初始化。
+#include <sstream>    // std::ostringstream，用于日志字符串拼接。
+#include <unordered_map> // std::unordered_map，用于小区域 group 的并查集映射。
 
 #include "exploration_preprocessing/frontier_finder.h"
 #include "pathfinding/path_cost_evaluator.h"
@@ -30,6 +40,51 @@ FrontierFinder::FrontierFinder(ros::NodeHandle &nh, const shared_ptr<MapServer> 
   nh.param("/frontier_finder/viewpoint_z_score_cutoff", viewpoint_z_score_cutoff_, 0.0);
   nh.param("/frontier_finder/cell_height_clearance", cell_height_clearance_, 0.1);
 
+  nh.param("/frontier_finder/enable_region_aware_viewpoint", enable_region_aware_viewpoint_, true);          // true：启用大/小区域差异化 viewpoint 排序。
+  nh.param("/frontier_finder/region_viewpoint_enable_csv", region_viewpoint_enable_csv_, true);              // true：输出每帧每个 frontier 的区域类型和代表点日志。
+  nh.param("/frontier_finder/small_frontier_point_thresh", small_frontier_point_thresh_, 25);                // 小区域点数阈值，越小越保守。
+  nh.param("/frontier_finder/small_frontier_bbox_diag_thresh", small_frontier_bbox_diag_thresh_, 1.5);       // 小区域 bbox 对角线阈值，单位 m。
+  nh.param("/frontier_finder/small_view_min_candidate_dist", small_view_min_candidate_dist_, 0.20);          // 小区域允许更近的代表 viewpoint。
+  nh.param("/frontier_finder/small_view_min_vis_ratio", small_view_min_vis_ratio_, 0.75);                    // 小区域 visibility 达标比例。
+  nh.param("/frontier_finder/small_view_dist_weight", small_view_dist_weight_, 0.35);                        // 小区域距离代价权重。
+  nh.param("/frontier_finder/small_view_yaw_weight", small_view_yaw_weight_, 0.35);                          // 小区域观测 yaw 代价权重。
+  nh.param("/frontier_finder/small_view_move_weight", small_view_move_weight_, 0.25);                        // 小区域运动方向代价权重。
+  nh.param("/frontier_finder/small_view_vis_weight", small_view_vis_weight_, 0.20);                          // 小区域 visibility 不足惩罚权重。
+  nh.param("/frontier_finder/small_view_group_weight", small_view_group_weight_, 0.50);                      // 小区域集中覆盖奖励权重。
+  nh.param("/frontier_finder/small_group_avg_dist", small_group_avg_dist_, 2.5);                             // 小区域 average 距离 group 阈值。
+  nh.param("/frontier_finder/small_group_bbox_dist", small_group_bbox_dist_, 1.0);                           // 小区域 bbox 间隔 group 阈值。
+  nh.param("/frontier_finder/small_group_yaw_thresh", small_group_yaw_thresh_, 0.8);                         // 小区域 group FOV/yaw 阈值。
+  nh.param("/frontier_finder/small_group_view_range", small_group_view_range_, 4.5);                         // 小区域 group viewpoint 覆盖距离。
+  nh.param("/frontier_finder/small_group_max_view_check", small_group_max_view_check_, 8);                   // 每对 frontier 最多检查多少个候选 viewpoint。
+
+  nh.param("/frontier_finder/enable_virtual_attraction_viewpoint", enable_virtual_attraction_viewpoint_, true);          // true：启用 v17 虚拟引力点 viewpoint 排序。
+  nh.param("/frontier_finder/virtual_apply_large", virtual_apply_large_, true);                                        // true：large frontier 也启用虚拟引力点排序。
+  nh.param("/frontier_finder/virtual_apply_small", virtual_apply_small_, true);                                        // true：small frontier 启用虚拟引力点排序。
+  nh.param("/frontier_finder/virtual_apply_small_group", virtual_apply_small_group_, true);                            // true：small_group frontier 启用虚拟引力点排序。
+  nh.param("/frontier_finder/virtual_attraction_dist", virtual_attraction_dist_, 3.0);                                  // 虚拟引力点在当前 yaw 前方的距离。
+  nh.param("/frontier_finder/virtual_visible_keep_ratio_large", virtual_visible_keep_ratio_large_, 0.75);               // large 的可见性保留比例。
+  nh.param("/frontier_finder/virtual_visible_keep_ratio_small", virtual_visible_keep_ratio_small_, 0.60);               // small 的可见性保留比例。
+  nh.param("/frontier_finder/virtual_visible_keep_ratio_group", virtual_visible_keep_ratio_group_, 0.55);               // small_group 的可见性保留比例。
+  nh.param("/frontier_finder/virtual_angle_tie_thresh", virtual_angle_tie_thresh_, 0.174533);                           // 角度 tie 阈值，默认约 10 度。
+  nh.param("/frontier_finder/virtual_range_tie_thresh", virtual_range_tie_thresh_, 0.30);                               // 观测半径 tie 阈值，默认 0.30m。
+  nh.param("/frontier_finder/virtual_preferred_view_dist", virtual_preferred_view_dist_, -1.0);                         // 推荐观测半径；<=0 自动使用采样半径中值。
+
+  small_frontier_point_thresh_ = std::max(1, small_frontier_point_thresh_);                                  // 保证点数阈值合法。
+  small_frontier_bbox_diag_thresh_ = std::max(0.1, small_frontier_bbox_diag_thresh_);                        // 保证 bbox 阈值合法。
+  small_view_min_candidate_dist_ = std::max(0.0, small_view_min_candidate_dist_);                            // 小区域最小距离允许为 0。
+  small_view_min_vis_ratio_ = std::min(1.0, std::max(0.1, small_view_min_vis_ratio_));                       // visibility 比例限制到 [0.1,1.0]。
+  small_group_avg_dist_ = std::max(0.1, small_group_avg_dist_);                                              // 保证 group 距离阈值合法。
+  small_group_bbox_dist_ = std::max(0.0, small_group_bbox_dist_);                                            // bbox 间隔阈值允许为 0。
+  small_group_yaw_thresh_ = std::min(M_PI, std::max(0.05, small_group_yaw_thresh_));                         // yaw 阈值限制到合理角度。
+  small_group_view_range_ = std::max(0.1, small_group_view_range_);                                          // viewpoint 覆盖距离必须为正。
+  small_group_max_view_check_ = std::max(1, small_group_max_view_check_);                                    // 至少检查 1 个候选。
+  virtual_attraction_dist_ = std::max(0.0, virtual_attraction_dist_);                                        // 虚拟点距离允许为 0；为 0 时退化为当前 yaw 方向参考。
+  virtual_visible_keep_ratio_large_ = std::min(1.0, std::max(0.1, virtual_visible_keep_ratio_large_));       // large 可见性比例限制到 [0.1,1.0]。
+  virtual_visible_keep_ratio_small_ = std::min(1.0, std::max(0.1, virtual_visible_keep_ratio_small_));       // small 可见性比例限制到 [0.1,1.0]。
+  virtual_visible_keep_ratio_group_ = std::min(1.0, std::max(0.1, virtual_visible_keep_ratio_group_));       // small_group 可见性比例限制到 [0.1,1.0]。
+  virtual_angle_tie_thresh_ = std::min(M_PI, std::max(0.0, virtual_angle_tie_thresh_));                      // 角度 tie 阈值限制到 [0,pi]。
+  virtual_range_tie_thresh_ = std::max(0.0, virtual_range_tie_thresh_);                                      // 距离 tie 阈值不能为负。
+
   raycaster_.reset(new RayCaster);
   resolution_ = map_server_->getResolution();
   Eigen::Vector3d origin, size;
@@ -46,6 +101,8 @@ FrontierFinder::FrontierFinder(ros::NodeHandle &nh, const shared_ptr<MapServer> 
   }
 
   percep_utils_.reset(new PerceptionUtils(nh));
+
+  initRegionAwareViewpointCsv(); // 初始化 viewpoint 区域感知日志；失败不会影响探索主流程。
 }
 
 FrontierFinder::~FrontierFinder() {}
@@ -609,74 +666,641 @@ void FrontierFinder::computeFrontiersToVisit() {
   //           << ", dormant: " << dormant_frontiers_.size() << std::endl;
 }
 
+void FrontierFinder::computeFrontiersToVisitRegionAware(const Vector3d &cur_pos,
+                                                        const double &cur_yaw) {
+  first_new_ftr_ = frontiers_.end(); // 记录本轮第一个新插入有效 frontier，沿用原始接口习惯。
+  int new_num = 0;                   // 本轮新加入 frontiers_ 的有效 frontier 数。
+  int new_dormant_num = 0;           // 本轮因为没有有效 viewpoint 而进入 dormant 的 frontier 数。
+
+  for (auto &tmp_ftr : tmp_frontiers_) { // 遍历 searchFrontiers() 在当前 update bbox 内新找到的 frontier。
+    sampleViewpoints(tmp_ftr);           // 为当前 frontier 生成候选 viewpoints；这里仍复用原始采样/FOV/raycast 逻辑。
+
+    if (!tmp_ftr.viewpoints_.empty()) {  // 有候选 viewpoint 才能作为可访问 frontier。
+      ++new_num;                         // 统计本轮新增有效 frontier。
+      list<Frontier>::iterator inserted = frontiers_.insert(frontiers_.end(), tmp_ftr); // 插入有效 frontier 列表。
+
+      std::sort(inserted->viewpoints_.begin(), inserted->viewpoints_.end(),             // 先按原始可见数量排序，作为大区域默认顺序。
+                [](const Viewpoint &v1, const Viewpoint &v2) {                          // 原始比较器：可见 frontier cells 越多越靠前。
+                  return v1.visib_num_ > v2.visib_num_;                                 // 大区域仍然依赖该排序。
+                });                                                                      // 原始排序结束。
+
+      if (first_new_ftr_ == frontiers_.end()) first_new_ftr_ = inserted;                 // 保存第一个新 frontier 迭代器。
+    } else {                                      // 没有候选 viewpoint，说明当前 frontier 暂时不可访问。
+      CHECK_LE(tmp_ftr.visib_num_, min_visib_num_) << "Frontier with valid viewpoint but dormant"; // 保留原始一致性检查。
+      computeFrontierRegionAttributes(tmp_ftr);  // 即使进入 dormant，也补充区域属性，方便后续日志/调试扩展。
+      tmp_ftr.region_type_ = Frontier::REGION_TYPE::DORMANT; // 标记为 dormant 区域。
+      dormant_frontiers_.push_back(tmp_ftr);      // 将当前 frontier 放入 dormant 列表。
+      ++new_dormant_num;                         // 统计本轮新增 dormant 数。
+
+      for (auto &cell : tmp_ftr.cells_) {         // 遍历 dormant frontier 的每个 cell。
+        Eigen::Vector3i idx;                      // 创建 TSDF 栅格索引。
+        map_server_->getTSDF()->positionToIndex(cell, idx); // 将 cell 坐标转为索引。
+        frontier_flag_[toadr(idx)] = false;       // 清除 frontier flag，允许后续地图更新后重新发现。
+      }                                           // dormant flag 清理结束。
+    }                                             // 有效/休眠分支结束。
+  }                                               // tmp_frontiers_ 遍历结束。
+
+  int idx = 0;                                    // 当前帧 frontier id 从 0 重新编号。
+  for (auto &ft : frontiers_) {                   // 遍历所有有效 frontier，包括旧保留和新加入。
+    ft.id_ = idx++;                               // 注意：该 id 只是当前帧列表下标，不是跨帧稳定身份。
+  }                                               // id 重置结束。
+
+  for (auto &ft : frontiers_) {                   // 遍历所有有效 frontier。
+    computeFrontierRegionAttributes(ft);          // 根据点数和 bbox 判别 large/small 基础类型。
+  }                                               // 区域基础分类结束。
+
+  buildSmallFrontierGroups();                     // 根据 small frontier 的距离、bbox 和共同 FOV 覆盖建立集中探索 group。
+
+  sortViewpointsByRegionType(cur_pos, cur_yaw);   // 根据 large/small/small_group 的不同评分标准排序候选 viewpoints。
+
+  ROS_INFO("[RegionViewpoint] update valid=%lu new=%d dormant_new=%d enable=%d",
+           frontiers_.size(), new_num, new_dormant_num, enable_region_aware_viewpoint_ ? 1 : 0); // 输出本轮区域感知 viewpoint 摘要。
+}
+
+void FrontierFinder::initRegionAwareViewpointCsv() {
+  if (!region_viewpoint_enable_csv_) return; // 用户关闭 CSV 时直接返回，避免无意义文件 IO。
+
+  const char *home_env = std::getenv("HOME"); // 读取 HOME，兼容不同机器用户名。
+  const std::string home_dir = (home_env == nullptr) ? std::string("/home/xiaogu") : std::string(home_env); // HOME 不存在时使用项目常见路径。
+  const std::string log_dir = home_dir + "/myproject/falcon_ws/log"; // 日志目录与现有 FALCON 日志保持一致。
+  const std::string mkdir_cmd = std::string("mkdir -p ") + log_dir;  // 创建日志目录命令。
+  std::system(mkdir_cmd.c_str());                                    // 创建目录；失败也不影响规划。
+  region_viewpoint_csv_path_ = log_dir + "/falcon_v17_virtual_attraction_viewpoints.csv"; // v17 专用 CSV：记录区域类型与虚拟引力点排序指标。
+
+  std::ofstream ofs(region_viewpoint_csv_path_, std::ios::out); // 覆盖写入表头，保证每次运行日志干净。
+  if (!ofs.is_open()) {                                         // 文件打开失败时。
+    ROS_WARN("[RegionViewpoint] failed to open CSV: %s", region_viewpoint_csv_path_.c_str()); // 输出警告。
+    return;                                                     // 不启用 CSV，但规划继续。
+  }                                                             // 文件打开检查结束。
+
+  ofs << "ros_time,frontier_id,region_type,point_num,bbox_diag,group_id,group_size,"
+      << "viewpoint_num,max_visib,selected_index,selected_score,selected_group_gain,"
+      << "selected_visib,selected_x,selected_y,selected_z,selected_yaw,"
+      << "virtual_enable,virtual_A_x,virtual_A_y,virtual_A_z,virtual_desired_yaw,"
+      << "selected_virtual_angle_error,selected_virtual_range_error,selected_virtual_range,"
+      << "selected_virtual_visibility_ratio,selected_virtual_visible_enough,"
+      << "virtual_preferred_view_dist,virtual_visible_keep_ratio,"
+      << "best_visib,best_visib_x,best_visib_y,best_visib_z,best_visib_yaw,"
+      << "cur_x,cur_y,cur_z,cur_yaw,dist_to_selected,yaw_to_selected,move_yaw_to_selected\n"; // CSV 表头。
+  ofs.close();                                                  // 关闭文件，后续按 append 写行。
+  region_viewpoint_csv_initialized_ = true;                     // 标记 CSV 初始化成功。
+  ROS_INFO("[RegionViewpoint] logging to %s", region_viewpoint_csv_path_.c_str()); // 告知日志路径。
+}
+
+void FrontierFinder::writeRegionAwareViewpointCsvRow(const Frontier &frontier,
+                                                     const Viewpoint &selected_view,
+                                                     const int &selected_index,
+                                                     const Vector3d &cur_pos,
+                                                     const double &cur_yaw) {
+  if (!region_viewpoint_enable_csv_) return;                    // CSV 关闭时直接返回。
+  if (!region_viewpoint_csv_initialized_) return;                // CSV 未成功初始化时直接返回。
+  if (region_viewpoint_csv_path_.empty()) return;                // 路径为空时直接返回。
+
+  std::ofstream ofs(region_viewpoint_csv_path_, std::ios::app);  // 追加写入一行 frontier 代表点选择信息。
+  if (!ofs.is_open()) return;                                    // 打不开文件时不影响规划。
+
+  int max_visib = 0;                                             // 记录候选 viewpoint 中最大 frontier 可见数。
+  Viewpoint best_visib_view = selected_view;                     // 记录原始 visibility 最优 viewpoint，默认用 selected 兜底。
+  for (const auto &view : frontier.viewpoints_) {                // 遍历该 frontier 所有候选 viewpoints。
+    if (view.visib_num_ > max_visib) {                           // 找到更高可见数。
+      max_visib = view.visib_num_;                               // 更新最大可见数。
+      best_visib_view = view;                                    // 保存原始可见性最优 viewpoint。
+    }                                                            // 最大可见数更新结束。
+  }                                                              // 候选 viewpoint 遍历结束。
+
+  const Vector3d diff = selected_view.pos_ - cur_pos;             // 当前无人机到最终代表 viewpoint 的位移。
+  const double dist = diff.norm();                                // 当前无人机到代表 viewpoint 的三维距离。
+  const double move_yaw = diff.head<2>().norm() > 1e-3 ?          // 如果平面位移足够大。
+                              std::atan2(diff.y(), diff.x()) :    // 计算 current->viewpoint 的运动方向。
+                              cur_yaw;                            // 否则沿用当前 yaw，避免 atan2(0,0)。
+  const double yaw_to_selected = yawDiffLocal(selected_view.yaw_, cur_yaw); // 当前 yaw 到观测 yaw 的角差。
+  const double move_yaw_to_selected = yawDiffLocal(move_yaw, cur_yaw);      // 当前 yaw 到运动方向的角差。
+  const bool virtual_enabled = isVirtualAttractionEnabledForFrontier(frontier); // 判断该 frontier 是否实际启用虚拟引力点排序。
+  const Vector3d virtual_A = buildVirtualAttractionPoint(frontier, cur_pos, cur_yaw); // 构造日志用虚拟点；不参与额外路径计算。
+  const double virtual_preferred = virtualPreferredViewDistance();          // 记录推荐观测半径，便于离线分析 range_error。
+  const double virtual_keep_ratio = virtualVisibleKeepRatio(frontier);      // 记录当前区域类型使用的可见性比例门槛。
+
+  ofs << std::fixed << std::setprecision(6)                       // 固定小数格式，便于 pandas 读入。
+      << ros::Time::now().toSec() << ","                          // 当前 ROS 时间。
+      << frontier.id_ << ","                                      // 当前帧 frontier id。
+      << regionTypeToString(frontier.region_type_) << ","         // 区域类型字符串。
+      << frontier.point_num_ << ","                               // frontier 点数。
+      << frontier.bbox_diag_ << ","                               // bbox 对角线。
+      << frontier.small_group_id_ << ","                          // 小区域 group id。
+      << frontier.small_group_size_ << ","                        // group size。
+      << frontier.viewpoints_.size() << ","                       // 候选 viewpoint 数量。
+      << max_visib << ","                                         // 最大可见数。
+      << selected_index << ","                                    // 选中 viewpoint 下标。
+      << selected_view.region_score_ << ","                       // 选中 viewpoint 区域感知评分。
+      << selected_view.group_gain_ << ","                         // 选中 viewpoint group gain。
+      << selected_view.visib_num_ << ","                          // 选中 viewpoint 可见 frontier cells 数。
+      << selected_view.pos_.x() << ","                            // 选中 viewpoint x。
+      << selected_view.pos_.y() << ","                            // 选中 viewpoint y。
+      << selected_view.pos_.z() << ","                            // 选中 viewpoint z。
+      << selected_view.yaw_ << ","                                // 选中 viewpoint yaw。
+      << (virtual_enabled ? 1 : 0) << ","                          // 是否对该 frontier 启用了虚拟引力点排序。
+      << virtual_A.x() << ","                                      // 虚拟引力点 A 的 x；第一版与原始水平 yaw 采样保持一致。
+      << virtual_A.y() << ","                                      // 虚拟引力点 A 的 y。
+      << virtual_A.z() << ","                                      // 虚拟引力点 A 的 z；使用 frontier.average_.z() 投影到原始候选采样平面。
+      << selected_view.virtual_desired_yaw_ << ","                 // 从虚拟点 A 看向 frontier.average_ 的期望 yaw。
+      << selected_view.virtual_angle_error_ << ","                 // 选中候选的虚拟角度误差，越小越符合引力方向。
+      << selected_view.virtual_range_error_ << ","                 // 选中候选的观测半径误差，越小越接近推荐观测距离。
+      << selected_view.virtual_range_ << ","                       // 选中候选到 frontier.average_ 的三维距离。
+      << selected_view.virtual_visibility_ratio_ << ","            // 选中候选可见数占最大可见数比例。
+      << (selected_view.virtual_visible_enough_ ? 1 : 0) << ","    // 选中候选是否满足可见性比例门槛。
+      << virtual_preferred << ","                                  // 推荐观测半径。
+      << virtual_keep_ratio << ","                                 // 当前 frontier 使用的可见性比例门槛。
+      << best_visib_view.visib_num_ << ","                        // 原始可见性最优 viewpoint 可见数。
+      << best_visib_view.pos_.x() << ","                          // 原始最优 viewpoint x。
+      << best_visib_view.pos_.y() << ","                          // 原始最优 viewpoint y。
+      << best_visib_view.pos_.z() << ","                          // 原始最优 viewpoint z。
+      << best_visib_view.yaw_ << ","                              // 原始最优 viewpoint yaw。
+      << cur_pos.x() << ","                                       // 当前无人机 x。
+      << cur_pos.y() << ","                                       // 当前无人机 y。
+      << cur_pos.z() << ","                                       // 当前无人机 z。
+      << cur_yaw << ","                                           // 当前无人机 yaw。
+      << dist << ","                                              // current->selected 距离。
+      << yaw_to_selected << ","                                   // 当前 yaw 到观测 yaw 的角差。
+      << move_yaw_to_selected << "\n";                             // 当前 yaw 到运动方向的角差。
+}
+
+void FrontierFinder::computeFrontierRegionAttributes(Frontier &frontier) {
+  frontier.point_num_ = static_cast<int>(frontier.cells_.size());          // 使用原始 frontier cells 数作为区域大小的点数依据。
+  frontier.bbox_diag_ = (frontier.box_max_ - frontier.box_min_).norm();    // 使用 bbox 对角线作为区域空间尺度依据。
+  frontier.small_group_id_ = -1;                                           // 每轮重新分类，因此先清空 group id。
+  frontier.small_group_size_ = 1;                                          // 默认单独成组。
+  frontier.is_groupable_small_ = false;                                    // 默认不认为可以集中探索。
+  frontier.selected_viewpoint_index_ = -1;                                 // 清空上一轮选择下标。
+  frontier.selected_viewpoint_score_ = 0.0;                                // 清空上一轮选择评分。
+  frontier.selected_group_gain_ = 0;                                       // 清空上一轮 group gain。
+
+  const bool small_by_points = frontier.point_num_ <= small_frontier_point_thresh_;       // 点数少说明区域可能小于 FOV。
+  const bool small_by_bbox = frontier.bbox_diag_ <= small_frontier_bbox_diag_thresh_;     // bbox 小说明空间范围有限。
+  frontier.region_type_ = (small_by_points || small_by_bbox) ?                            // 满足任一小区域条件。
+                              Frontier::REGION_TYPE::SMALL :                              // 标记为小区域。
+                              Frontier::REGION_TYPE::LARGE;                               // 否则保持大区域。
+}
+
+double FrontierFinder::bboxDistance(const Frontier &frontier_a, const Frontier &frontier_b) const {
+  double sq_dist = 0.0;                                                   // 保存两个 bbox 的间隔平方和。
+  for (int axis = 0; axis < 3; ++axis) {                                  // 分别处理 x/y/z 三个轴。
+    double gap = 0.0;                                                     // 当前轴上的间隔。
+    if (frontier_a.box_max_(axis) < frontier_b.box_min_(axis)) {          // a 在 b 的负方向且不重叠。
+      gap = frontier_b.box_min_(axis) - frontier_a.box_max_(axis);        // 计算 a.max 到 b.min 的间隔。
+    } else if (frontier_b.box_max_(axis) < frontier_a.box_min_(axis)) {   // b 在 a 的负方向且不重叠。
+      gap = frontier_a.box_min_(axis) - frontier_b.box_max_(axis);        // 计算 b.max 到 a.min 的间隔。
+    }                                                                     // 轴向重叠时 gap 保持 0。
+    sq_dist += gap * gap;                                                 // 累加平方间隔。
+  }                                                                       // 三轴遍历结束。
+  return std::sqrt(sq_dist);                                              // 返回三维 bbox 最小距离。
+}
+
+bool FrontierFinder::canViewpointCoverFrontierAverage(const Viewpoint &view,
+                                                      const Vector3d &frontier_average) const {
+  const Vector3d diff = frontier_average - view.pos_;                    // 从 viewpoint 指向 frontier average 的向量。
+  const double planar_dist = diff.head<2>().norm();                      // 使用 XY 距离判断是否在传感器水平覆盖范围。
+  if (planar_dist < 1e-3) return true;                                   // viewpoint 几乎在 average 上时认为可覆盖。
+  if (planar_dist > small_group_view_range_) return false;               // 超过 group 视距则认为不能一起看。
+
+  const double target_yaw = std::atan2(diff.y(), diff.x());              // viewpoint 指向该 frontier average 的方向。
+  const double yaw_error = yawDiffLocal(target_yaw, view.yaw_);          // 该方向与 viewpoint 观测 yaw 的夹角。
+  return yaw_error <= small_group_yaw_thresh_;                           // 夹角足够小则认为该 viewpoint 可覆盖该 frontier。
+}
+
+bool FrontierFinder::canSmallFrontiersBeGrouped(const Frontier &frontier_a,
+                                                const Frontier &frontier_b) const {
+  if (frontier_a.region_type_ != Frontier::REGION_TYPE::SMALL) return false; // 只有 small frontier 才允许 group。
+  if (frontier_b.region_type_ != Frontier::REGION_TYPE::SMALL) return false; // 只有 small frontier 才允许 group。
+
+  const double avg_dist = (frontier_a.average_ - frontier_b.average_).norm(); // 两个 frontier average 的空间距离。
+  if (avg_dist > small_group_avg_dist_) return false;                        // average 太远，不适合集中探索。
+
+  const double box_dist = bboxDistance(frontier_a, frontier_b);              // 两个 frontier bbox 的间隔。
+  if (box_dist > small_group_bbox_dist_) return false;                       // bbox 间隔太大，不适合集中探索。
+
+  const int check_a = std::min(static_cast<int>(frontier_a.viewpoints_.size()), small_group_max_view_check_); // A 中最多检查的 viewpoint 数。
+  const int check_b = std::min(static_cast<int>(frontier_b.viewpoints_.size()), small_group_max_view_check_); // B 中最多检查的 viewpoint 数。
+
+  for (int i = 0; i < check_a; ++i) {                                        // 遍历 A 的前若干候选 viewpoint。
+    if (canViewpointCoverFrontierAverage(frontier_a.viewpoints_[i], frontier_b.average_)) return true; // A 的某个 viewpoint 能顺便看 B。
+  }                                                                          // A viewpoint 检查结束。
+
+  for (int i = 0; i < check_b; ++i) {                                        // 遍历 B 的前若干候选 viewpoint。
+    if (canViewpointCoverFrontierAverage(frontier_b.viewpoints_[i], frontier_a.average_)) return true; // B 的某个 viewpoint 能顺便看 A。
+  }                                                                          // B viewpoint 检查结束。
+
+  return false;                                                              // 没有共同可覆盖视角，不合并。
+}
+
+void FrontierFinder::buildSmallFrontierGroups() {
+  std::vector<Frontier *> items;                                             // 保存 list 中 frontier 的指针，便于按下标做并查集。
+  for (auto &frontier : frontiers_) items.push_back(&frontier);              // 收集当前帧所有有效 frontier。
+
+  const int n = static_cast<int>(items.size());                              // 当前有效 frontier 数量。
+  if (n == 0) return;                                                        // 没有 frontier 时直接返回。
+
+  std::vector<int> parent(n);                                                // 并查集 parent。
+  for (int i = 0; i < n; ++i) parent[i] = i;                                 // 初始化每个 frontier 自成一组。
+
+  std::function<int(int)> find_root = [&](int x) -> int {                    // 并查集 find，带路径压缩。
+    if (parent[x] == x) return x;                                            // 根节点返回自身。
+    parent[x] = find_root(parent[x]);                                        // 路径压缩。
+    return parent[x];                                                        // 返回根。
+  };                                                                         // find_root 定义结束。
+
+  auto unite = [&](int a, int b) {                                           // 并查集合并函数。
+    int ra = find_root(a);                                                   // 找 a 的根。
+    int rb = find_root(b);                                                   // 找 b 的根。
+    if (ra != rb) parent[rb] = ra;                                           // 根不同则合并。
+  };                                                                         // unite 定义结束。
+
+  for (int i = 0; i < n; ++i) {                                              // 外层遍历 frontier i。
+    for (int j = i + 1; j < n; ++j) {                                        // 内层遍历 frontier j。
+      if (canSmallFrontiersBeGrouped(*items[i], *items[j])) unite(i, j);     // 满足集中探索条件则合并。
+    }                                                                        // j 遍历结束。
+  }                                                                          // i 遍历结束。
+
+  std::unordered_map<int, int> root_to_group_id;                             // 根节点到连续 group id 的映射。
+  std::unordered_map<int, int> root_to_group_size;                           // 根节点到 group size 的映射。
+  int next_group_id = 0;                                                     // 下一个 group id。
+  for (int i = 0; i < n; ++i) {                                              // 统计每个根的 group size。
+    if (items[i]->region_type_ != Frontier::REGION_TYPE::SMALL) continue;    // 只统计 small frontier。
+    const int root = find_root(i);                                           // 找当前 frontier 根。
+    root_to_group_size[root]++;                                              // 当前根的组大小加 1。
+    if (root_to_group_id.find(root) == root_to_group_id.end()) {             // 如果该根还没有 group id。
+      root_to_group_id[root] = next_group_id++;                              // 分配新的 group id。
+    }                                                                        // group id 分配结束。
+  }                                                                          // group size 统计结束。
+
+  for (int i = 0; i < n; ++i) {                                              // 遍历所有 frontier 指针。
+    Frontier &frontier = *items[i];                                          // 当前 frontier 引用。
+    if (frontier.region_type_ != Frontier::REGION_TYPE::SMALL) continue;     // 大区域不参与 small group。
+    const int root = find_root(i);                                           // 找当前 small frontier 所在根。
+    const int group_size = root_to_group_size[root];                         // 获取该 group 的大小。
+    frontier.small_group_id_ = root_to_group_id[root];                       // 写入 group id。
+    frontier.small_group_size_ = group_size;                                 // 写入 group size。
+    frontier.is_groupable_small_ = group_size >= 2;                          // 至少 2 个 small frontier 才算集中区域。
+    if (frontier.is_groupable_small_) {                                      // 如果可集中探索。
+      frontier.region_type_ = Frontier::REGION_TYPE::SMALL_GROUP;            // 升级为 SMALL_GROUP 区域。
+    }                                                                        // 类型升级结束。
+  }                                                                          // group 写回结束。
+}
+
+int FrontierFinder::maxVisibleNum(const Frontier &frontier) const {
+  int max_visib = 0;                                                         // 初始化最大可见数。
+  for (const auto &view : frontier.viewpoints_) {                            // 遍历候选 viewpoints。
+    max_visib = std::max(max_visib, view.visib_num_);                        // 取最大 visib_num。
+  }                                                                          // 遍历结束。
+  return max_visib;                                                          // 返回最大可见数。
+}
+
+int FrontierFinder::viewpointGroupCoverageGain(const Frontier &frontier,
+                                               const Viewpoint &view) const {
+  if (frontier.small_group_id_ < 0) return 0;                                // 没有 group 时没有集中覆盖收益。
+
+  int gain = 0;                                                              // 初始化 group 覆盖数量。
+  for (const auto &other : frontiers_) {                                     // 遍历当前帧所有 frontier。
+    if (other.id_ == frontier.id_) continue;                                 // 不统计自身。
+    if (other.small_group_id_ != frontier.small_group_id_) continue;         // 只统计同组 small frontier。
+    if (canViewpointCoverFrontierAverage(view, other.average_)) ++gain;      // 当前 viewpoint 能覆盖该同组 frontier 则加 1。
+  }                                                                          // 同组 frontier 遍历结束。
+  return gain;                                                               // 返回可顺带覆盖的小 frontier 数。
+}
+
+Vector3d FrontierFinder::buildVirtualAttractionPoint(const Frontier &frontier,
+                                                const Vector3d &cur_pos,
+                                                const double &cur_yaw) const {
+  // 原始项目的 sampleViewpoints() 在 frontier.average_ 的水平圆环上采样 viewpoint。
+  // 也就是说，候选 viewpoint 的 z 默认等于 frontier.average_.z()，姿态只使用 yaw，不使用 pitch/roll。
+  // 因此 v17 第一版不引入三维姿态，也不把虚拟点做成真正 3D 力场，只把虚拟点投影到原始候选采样平面。
+  Vector3d attraction = cur_pos;                                             // 先复制当前无人机位置，保留 x/y 的真实参考。
+  attraction.x() += virtual_attraction_dist_ * std::cos(cur_yaw);             // 沿当前 yaw 正前方移动 L 米，得到虚拟点 x。
+  attraction.y() += virtual_attraction_dist_ * std::sin(cur_yaw);             // 沿当前 yaw 正前方移动 L 米，得到虚拟点 y。
+  attraction.z() = frontier.average_.z();                                     // z 回归原始水平环采样方法，放到 frontier average 所在高度。
+  return attraction;                                                          // 返回虚拟引力点 A；该点只用于排序，不作为飞行目标。
+}
+
+double FrontierFinder::virtualPreferredViewDistance() const {
+  // virtual_preferred_view_dist_ > 0 时使用用户指定观测半径。
+  if (virtual_preferred_view_dist_ > 1e-3) return virtual_preferred_view_dist_;
+  // 默认回归原始采样参数：取 candidate_rmin_ 和 candidate_rmax_ 的中间值作为推荐观测距离。
+  return 0.5 * (candidate_rmin_ + candidate_rmax_);
+}
+
+double FrontierFinder::virtualVisibleKeepRatio(const Frontier &frontier) const {
+  // small_group 允许比 large 更低的可见性比例，因为它可能用一个 viewpoint 顺带覆盖多个小 frontier。
+  if (frontier.region_type_ == Frontier::REGION_TYPE::SMALL_GROUP) return virtual_visible_keep_ratio_group_;
+  // small 允许比 large 更低的可见性比例，用来换取更顺路的观察位置。
+  if (frontier.region_type_ == Frontier::REGION_TYPE::SMALL) return virtual_visible_keep_ratio_small_;
+  // large 仍保持较高可见性比例，避免牺牲主探索区域收益。
+  return virtual_visible_keep_ratio_large_;
+}
+
+bool FrontierFinder::isVirtualAttractionEnabledForFrontier(const Frontier &frontier) const {
+  // 总开关关闭时，完全回到原区域感知排序。
+  if (!enable_virtual_attraction_viewpoint_) return false;
+  // large 是否启用由 virtual_apply_large_ 控制。
+  if (frontier.region_type_ == Frontier::REGION_TYPE::LARGE) return virtual_apply_large_;
+  // small 是否启用由 virtual_apply_small_ 控制。
+  if (frontier.region_type_ == Frontier::REGION_TYPE::SMALL) return virtual_apply_small_;
+  // small_group 是否启用由 virtual_apply_small_group_ 控制。
+  if (frontier.region_type_ == Frontier::REGION_TYPE::SMALL_GROUP) return virtual_apply_small_group_;
+  // dormant 不参与有效 viewpoint 排序。
+  return false;
+}
+
+void FrontierFinder::updateVirtualAttractionMetrics(const Frontier &frontier,
+                                                    Viewpoint &view,
+                                                    const Vector3d &cur_pos,
+                                                    const double &cur_yaw) const {
+  // 该函数只填充轻量排序指标，不修改 view.pos_、view.yaw_、view.visib_num_。
+  // 原因：view.yaw_ 与 view.visib_num_ 是 sampleViewpoints() 中一起通过 FOV/raycast 计算出的配套结果。
+  // 如果在这里重算 yaw 或重算可见性，就会破坏原始项目的一致性并增加实时开销。
+  const Vector3d attraction = buildVirtualAttractionPoint(frontier, cur_pos, cur_yaw); // 构造当前 frontier 的虚拟点 A。
+  const Vector3d target = frontier.average_;                                  // 使用 frontier.average_ 作为稳定观察目标 F，不选单个 frontier cell。
+  const Vector3d target_from_attraction = target - attraction;                 // 从虚拟点 A 指向 frontier average F 的向量。
+  const double desired_yaw = target_from_attraction.head<2>().norm() > 1e-3 ?   // 如果 A 和 F 在平面上不是同一点。
+                                 std::atan2(target_from_attraction.y(),        // 计算 A->F 的期望 yaw。
+                                            target_from_attraction.x()) :
+                                 view.yaw_;                                    // 极端重合时沿用候选 yaw，避免 atan2(0,0)。
+  const int max_visib = std::max(1, frontier.visib_num_);                      // 复用 sampleViewpoints() 已经维护的最大可见数。
+  const double keep_ratio = virtualVisibleKeepRatio(frontier);                 // 获取当前区域类型可见性保留比例。
+  const double preferred_dist = virtualPreferredViewDistance();                 // 获取推荐观测半径。
+
+  view.virtual_desired_yaw_ = desired_yaw;                                      // 记录 A->F 期望 yaw，仅用于排序和日志。
+  view.virtual_angle_error_ = yawDiffLocal(view.yaw_, desired_yaw);             // 角度误差：候选真实 yaw 与虚拟点期望 yaw 的差。
+  view.virtual_range_ = (view.pos_ - target).norm();                            // 三维观测距离：使用原始 Vector3d 位置，但不引入三维姿态。
+  view.virtual_range_error_ = std::fabs(view.virtual_range_ - preferred_dist);  // 观测半径误差：避免候选过近或过远。
+  view.virtual_visibility_ratio_ = static_cast<double>(view.visib_num_) /       // 可见性比例：只用已有 visib_num_，不重复 raycast。
+                                    static_cast<double>(max_visib);
+  view.virtual_visible_enough_ = view.virtual_visibility_ratio_ + 1e-6 >= keep_ratio; // 是否达到区域类型对应的可见性门槛。
+}
+
+double FrontierFinder::scoreViewpointByRegionType(const Frontier &frontier,
+                                                  const Viewpoint &view,
+                                                  const Vector3d &cur_pos,
+                                                  const double &cur_yaw,
+                                                  int &group_gain) const {
+  group_gain = 0;                                                            // 默认没有 group 覆盖收益。
+
+  if (!enable_region_aware_viewpoint_ ||                                     // 如果关闭区域感知排序。
+      frontier.region_type_ == Frontier::REGION_TYPE::LARGE) {              // 或当前 frontier 是大区域。
+    return -static_cast<double>(view.visib_num_);                            // 完全保持原始“可见数越大越好”的评分含义。
+  }                                                                          // 大区域/关闭分支结束。
+
+  const int max_visib = std::max(1, frontier.visib_num_);                    // 复用 sampleViewpoints() 已经维护的最大可见数。
+  const double target_visib = small_view_min_vis_ratio_ * max_visib;         // 小区域 visibility 达标门槛。
+  const double visibility_loss =                                            // 只惩罚明显低于门槛的 viewpoint。
+      std::max(0.0, target_visib - static_cast<double>(view.visib_num_)) /
+      static_cast<double>(max_visib);                                        // 归一化 visibility loss。
+
+  const Vector3d diff = view.pos_ - cur_pos;                                 // 当前无人机到候选 viewpoint 的三维位移。
+  const double dist_cost = diff.norm() / std::max(1e-3, candidate_rmax_);    // 保留旧评分：距离越远，小区域越不适合快速处理。
+
+  double move_yaw = cur_yaw;                                                 // 默认运动方向等于当前 yaw。
+  if (diff.head<2>().norm() > 1e-3) {                                        // 平面位移足够大时。
+    move_yaw = std::atan2(diff.y(), diff.x());                               // 计算 current->viewpoint 运动方向。
+  }                                                                          // 运动方向计算结束。
+
+  const double yaw_cost = yawDiffLocal(view.yaw_, cur_yaw) / M_PI;           // 保留旧评分：观测 yaw 与当前 yaw 的归一化角差。
+  const double move_cost = yawDiffLocal(move_yaw, cur_yaw) / M_PI;           // 保留旧评分：运动方向与当前 yaw 的归一化角差。
+
+  group_gain = viewpointGroupCoverageGain(frontier, view);                  // 估计该 viewpoint 可顺带覆盖的同组小 frontier 数。
+  const double group_norm = frontier.small_group_size_ > 1 ?                 // 如果确实属于 group。
+                                static_cast<double>(group_gain) /
+                                    static_cast<double>(frontier.small_group_size_ - 1) : // 归一化 group gain。
+                                0.0;                                         // 单独小区域没有 group 奖励。
+
+  return small_view_vis_weight_ * visibility_loss +                          // visibility 达标是基础门槛。
+         small_view_dist_weight_ * dist_cost +                               // 旧评分保留在 region_score_ 中，用于关闭虚拟排序时回退。
+         small_view_yaw_weight_ * yaw_cost +                                 // 旧评分保留 yaw 项，避免丢失原始区域感知含义。
+         small_view_move_weight_ * move_cost -                               // 旧评分保留运动方向项。
+         small_view_group_weight_ * group_norm;                              // 能顺便覆盖更多同组 frontier 则奖励。
+}
+
+void FrontierFinder::sortViewpointsByRegionType(const Vector3d &cur_pos,
+                                                const double &cur_yaw) {
+  for (auto &frontier : frontiers_) {                                        // 遍历当前所有有效 frontier。
+    if (frontier.viewpoints_.empty()) continue;                              // 没有候选 viewpoint 时跳过，正常不会发生。
+
+    const bool use_virtual = isVirtualAttractionEnabledForFrontier(frontier); // 判断该 frontier 是否启用 v17 虚拟引力点排序。
+
+    for (auto &view : frontier.viewpoints_) {                                // 遍历该 frontier 的每个候选 viewpoint。
+      int group_gain = 0;                                                    // 当前候选 viewpoint 的 group 覆盖收益。
+      view.region_score_ = scoreViewpointByRegionType(frontier, view, cur_pos, cur_yaw, group_gain); // 保留旧区域感知评分，作为回退/日志。
+      view.group_gain_ = group_gain;                                         // 写入 group gain，供排序和日志使用。
+      updateVirtualAttractionMetrics(frontier, view, cur_pos, cur_yaw);      // 只计算虚拟排序轻量指标，不重复 FOV/raycast/A*。
+    }                                                                        // 候选 viewpoint 评分结束。
+
+    if (!use_virtual) {                                                      // 如果该 frontier 不启用虚拟引力点排序。
+      std::sort(frontier.viewpoints_.begin(), frontier.viewpoints_.end(),     // 使用旧区域感知排序，保持关闭开关后的行为可回退。
+                [&cur_pos](const Viewpoint &a, const Viewpoint &b) {          // 旧比较器。
+                  if (std::fabs(a.region_score_ - b.region_score_) > 1e-6) { // 旧区域分数差异明显时。
+                    return a.region_score_ < b.region_score_;                // 分数越小越优。
+                  }                                                          // 分数接近时。
+                  if (a.group_gain_ != b.group_gain_) return a.group_gain_ > b.group_gain_; // group gain 大者优先。
+                  if (a.visib_num_ != b.visib_num_) return a.visib_num_ > b.visib_num_;     // 可见数大者优先。
+                  return (a.pos_ - cur_pos).norm() < (b.pos_ - cur_pos).norm();              // 关闭虚拟排序时保留旧距离 tie-break。
+                });                                                          // 旧排序结束。
+      continue;                                                              // 当前 frontier 排序完成。
+    }                                                                        // 虚拟排序开关分支结束。
+
+    std::sort(frontier.viewpoints_.begin(), frontier.viewpoints_.end(),       // 对该 frontier 的候选 viewpoints 做虚拟引力点排序。
+              [this](const Viewpoint &a, const Viewpoint &b) {               // 新比较器：角度优先，不使用 current 距离作为越近越好。
+                if (a.virtual_visible_enough_ != b.virtual_visible_enough_) { // 先保证可见性比例门槛。
+                  return a.virtual_visible_enough_ > b.virtual_visible_enough_; // 可见性达标者优先。
+                }                                                            // 可见性 gate 比较结束。
+
+                const double angle_gap = std::fabs(a.virtual_angle_error_ - b.virtual_angle_error_); // 两候选虚拟角度误差差距。
+                if (angle_gap > virtual_angle_tie_thresh_) {                 // 角度差超过 tie 阈值时。
+                  return a.virtual_angle_error_ < b.virtual_angle_error_;     // 虚拟角度误差越小越优。
+                }                                                            // 角度近似相同则看下一项。
+
+                const double range_gap = std::fabs(a.virtual_range_error_ - b.virtual_range_error_); // 两候选观测半径误差差距。
+                if (range_gap > virtual_range_tie_thresh_) {                 // 观测距离差超过 tie 阈值时。
+                  return a.virtual_range_error_ < b.virtual_range_error_;     // 观测距离越接近推荐半径越优，避免选最近或最远。
+                }                                                            // 观测距离近似相同则看下一项。
+
+                if (a.group_gain_ != b.group_gain_) {                        // 如果小区域 group 覆盖收益不同。
+                  return a.group_gain_ > b.group_gain_;                      // 能顺带覆盖更多同组 small frontier 的优先。
+                }                                                            // group gain 比较结束。
+
+                if (a.visib_num_ != b.visib_num_) {                          // 如果可见数不同。
+                  return a.visib_num_ > b.visib_num_;                        // 可见 frontier cell 数更多者优先。
+                }                                                            // 可见数比较结束。
+
+                if (std::fabs(a.region_score_ - b.region_score_) > 1e-6) {   // 最后才使用旧区域感知评分做稳定回退。
+                  return a.region_score_ < b.region_score_;                  // 旧分数越小越优。
+                }                                                            // 回退评分比较结束。
+
+                if (std::fabs(a.pos_.z() - b.pos_.z()) > 1e-6) {             // 完全并列时，用 z 作为确定性 tie-break。
+                  return a.pos_.z() < b.pos_.z();                            // z 小者在前，仅保证排序稳定，不表达距离当前更近。
+                }                                                            // z tie-break 结束。
+                if (std::fabs(a.pos_.x() - b.pos_.x()) > 1e-6) {             // x 不同则用 x 确定顺序。
+                  return a.pos_.x() < b.pos_.x();                            // x 小者在前，仅保证 deterministic。
+                }                                                            // x tie-break 结束。
+                return a.pos_.y() < b.pos_.y();                              // y 作为最后 deterministic tie-break。
+              });                                                            // 虚拟排序结束。
+  }                                                                          // frontier 遍历结束。
+}
+
+double FrontierFinder::normalizeYawLocal(double yaw) {
+  while (yaw > M_PI) yaw -= 2.0 * M_PI;                                      // 大于 pi 时向负方向规整。
+  while (yaw < -M_PI) yaw += 2.0 * M_PI;                                     // 小于 -pi 时向正方向规整。
+  return yaw;                                                                // 返回 [-pi, pi] 内 yaw。
+}
+
+double FrontierFinder::yawDiffLocal(double yaw1, double yaw2) {
+  return std::fabs(normalizeYawLocal(yaw1 - yaw2));                          // 返回两个 yaw 的最小绝对角差。
+}
+
+std::string FrontierFinder::regionTypeToString(const Frontier::REGION_TYPE &type) {
+  if (type == Frontier::REGION_TYPE::LARGE) return "large";                  // 大区域。
+  if (type == Frontier::REGION_TYPE::SMALL) return "small";                  // 单独小区域。
+  if (type == Frontier::REGION_TYPE::SMALL_GROUP) return "small_group";      // 可集中探索小区域。
+  return "dormant";                                                          // 暂时不可访问区域。
+}
+
+void FrontierFinder::getFrontierRegionTypes(vector<int> &region_types) {
+  region_types.clear();                                                      // 清空输出，避免残留上一帧。
+  for (const auto &frontier : frontiers_) {                                  // 遍历当前有效 frontier。
+    region_types.push_back(static_cast<int>(frontier.region_type_));         // 输出区域类型枚举值。
+  }                                                                          // 遍历结束。
+}
+
+void FrontierFinder::getFrontierRegionScalars(vector<int> &point_nums,
+                                              vector<double> &bbox_diags) {
+  point_nums.clear();                                                        // 清空点数输出。
+  bbox_diags.clear();                                                        // 清空 bbox 对角线输出。
+  for (const auto &frontier : frontiers_) {                                  // 遍历当前有效 frontier。
+    point_nums.push_back(frontier.point_num_);                               // 输出 frontier 点数。
+    bbox_diags.push_back(frontier.bbox_diag_);                               // 输出 frontier bbox 对角线。
+  }                                                                          // 遍历结束。
+}
+
+void FrontierFinder::getFrontierSmallGroupInfo(vector<int> &group_ids,
+                                               vector<int> &group_sizes) {
+  group_ids.clear();                                                         // 清空 group id 输出。
+  group_sizes.clear();                                                       // 清空 group size 输出。
+  for (const auto &frontier : frontiers_) {                                  // 遍历当前有效 frontier。
+    group_ids.push_back(frontier.small_group_id_);                           // 输出小区域 group id。
+    group_sizes.push_back(frontier.small_group_size_);                       // 输出小区域 group size。
+  }                                                                          // 遍历结束。
+}
+
+
+
 void FrontierFinder::getTopViewpointsInfo(const Vector3d &cur_pos, vector<Eigen::Vector3d> &points,
                                           vector<double> &yaws, vector<Eigen::Vector3d> &averages) {
-  points.clear();
-  yaws.clear();
-  averages.clear();
-  for (auto frontier : frontiers_) {
-    bool no_view = true;
-    for (auto view : frontier.viewpoints_) {
-      // Retrieve the first viewpoint that is far enough and has highest
-      // coverage
-      // min_candidate_dist_ is 1.0 in config file
-      if ((view.pos_ - cur_pos).norm() < min_candidate_dist_)
-        continue;
-      points.push_back(view.pos_);
-      yaws.push_back(view.yaw_);
-      averages.push_back(frontier.average_);
-      no_view = false;
+  getTopViewpointsInfoRegionAware(cur_pos, 0.0, points, yaws, averages); // 兼容旧接口；没有 yaw 输入时只使用位置和已排序候选。
+}
 
-      // only the first view is pushed back
-      break;
-    }
-    if (no_view) {
-      // All viewpoints are very close, just use the first one (with highest
-      // coverage).
-      auto view = frontier.viewpoints_.front();
-      points.push_back(view.pos_);
-      yaws.push_back(view.yaw_);
-      averages.push_back(frontier.average_);
-    }
-  }
+void FrontierFinder::getTopViewpointsInfoRegionAware(const Vector3d &cur_pos, const double &cur_yaw,
+                                                     vector<Eigen::Vector3d> &points,
+                                                     vector<double> &yaws,
+                                                     vector<Eigen::Vector3d> &averages) {
+  points.clear();                                    // 清空输出代表 viewpoint 坐标，避免上一帧结果残留。
+  yaws.clear();                                      // 清空输出代表 viewpoint yaw，保证与 points 一一对应。
+  averages.clear();                                  // 清空输出 frontier average，保证与 points 一一对应。
+
+  for (auto &frontier : frontiers_) {                // 遍历当前帧所有有效 frontier，使用引用以便写入日志字段。
+    if (frontier.viewpoints_.empty()) continue;      // 极端保护：没有候选 viewpoint 时跳过，正常有效 frontier 不会为空。
+
+    const bool is_small_like =                       // 判断是否使用小区域代表点距离门槛。
+        enable_region_aware_viewpoint_ &&            // 必须启用区域感知 viewpoint。
+        (frontier.region_type_ == Frontier::REGION_TYPE::SMALL ||
+         frontier.region_type_ == Frontier::REGION_TYPE::SMALL_GROUP); // small/group 都不再使用大区域硬距离门槛。
+
+    const double min_dist = is_small_like ?           // 根据区域类型选择不同的最小 candidate 距离。
+                                small_view_min_candidate_dist_ : // 小区域允许更近 viewpoint，避免为了小残留绕远。
+                                min_candidate_dist_;             // 大区域保持原始 min_candidate_dist_ 逻辑。
+
+    bool selected = false;                            // 标记是否找到满足距离条件的代表 viewpoint。
+    int selected_index = -1;                          // 记录选中 viewpoint 在排序后 viewpoints_ 中的下标。
+    Viewpoint selected_view = frontier.viewpoints_.front(); // 默认兜底使用排序第一的候选 viewpoint。
+
+    for (int i = 0; i < static_cast<int>(frontier.viewpoints_.size()); ++i) { // 从排序后的候选 viewpoints 依次检查。
+      const Viewpoint &view = frontier.viewpoints_[i]; // 当前候选 viewpoint。
+      if ((view.pos_ - cur_pos).norm() < min_dist) {   // 如果 viewpoint 离当前无人机小于该区域对应距离门槛。
+        continue;                                      // 跳过该候选，防止无意义贴近点；小区域门槛已经更低。
+      }                                                // 距离检查结束。
+      selected_view = view;                            // 保存第一个满足距离门槛的候选。
+      selected_index = i;                              // 保存候选下标。
+      selected = true;                                 // 标记已经选中。
+      break;                                           // 只输出一个代表 viewpoint，与原始接口一致。
+    }                                                  // 候选 viewpoint 遍历结束。
+
+    if (!selected) {                                   // 如果所有候选都太近。
+      selected_view = frontier.viewpoints_.front();    // 回退到排序第一的候选；大区域等价原始最高覆盖，小区域等价最优小区域评分。
+      selected_index = 0;                              // 回退候选下标为 0。
+    }                                                  // 回退结束。
+
+    points.push_back(selected_view.pos_);              // 输出该 frontier 的代表 viewpoint 坐标。
+    yaws.push_back(selected_view.yaw_);                // 输出该代表 viewpoint 的 yaw。
+    averages.push_back(frontier.average_);             // 输出该 frontier 的 average，供后续模块使用。
+
+    frontier.selected_viewpoint_index_ = selected_index;      // 记录选中 viewpoint 下标，供日志/调试使用。
+    frontier.selected_viewpoint_score_ = selected_view.region_score_; // 记录区域感知评分。
+    frontier.selected_group_gain_ = selected_view.group_gain_;        // 记录 group 覆盖收益。
+
+    writeRegionAwareViewpointCsvRow(frontier, selected_view, selected_index, cur_pos, cur_yaw); // 写 CSV，记录真实当前 yaw。
+  }                                                    // frontier 遍历结束。
 }
 
 void FrontierFinder::getViewpointsInfo(const Vector3d &cur_pos, const vector<int> &ids,
                                        const int &view_num, const double &max_decay,
                                        vector<vector<Eigen::Vector3d>> &points,
                                        vector<vector<double>> &yaws) {
-  points.clear();
-  yaws.clear();
-  for (auto id : ids) {
-    // Scan all frontiers to find one with the same id
-    for (auto frontier : frontiers_) {
-      if (frontier.id_ == id) {
-        // Get several top viewpoints that are far enough
-        vector<Eigen::Vector3d> pts;
-        vector<double> ys;
-        int visib_thresh = frontier.viewpoints_.front().visib_num_ * max_decay;
-        for (auto view : frontier.viewpoints_) {
-          if (pts.size() >= view_num || view.visib_num_ <= visib_thresh)
-            break;
-          if ((view.pos_ - cur_pos).norm() < min_candidate_dist_)
-            continue;
-          pts.push_back(view.pos_);
-          ys.push_back(view.yaw_);
-        }
-        if (pts.empty()) {
-          // All viewpoints are very close, ignore the distance limit
-          for (auto view : frontier.viewpoints_) {
-            if (pts.size() >= view_num || view.visib_num_ <= visib_thresh)
-              break;
-            pts.push_back(view.pos_);
-            ys.push_back(view.yaw_);
-          }
-        }
-        points.push_back(pts);
-        yaws.push_back(ys);
-      }
-    }
-  }
+  points.clear();                                    // 清空输出多候选 viewpoint 坐标。
+  yaws.clear();                                      // 清空输出多候选 viewpoint yaw。
+
+  for (auto id : ids) {                              // 遍历外部请求 refine 的 frontier id。
+    for (auto frontier : frontiers_) {               // 扫描当前帧有效 frontier，id 只在当前帧有效。
+      if (frontier.id_ != id) continue;              // id 不匹配则跳过。
+      if (frontier.viewpoints_.empty()) continue;    // 没有候选 viewpoint 时跳过，正常不会发生。
+
+      const bool is_small_like =                     // 判断该 frontier 是否使用小区域多候选筛选规则。
+          enable_region_aware_viewpoint_ &&          // 必须启用区域感知 viewpoint。
+          (frontier.region_type_ == Frontier::REGION_TYPE::SMALL ||
+           frontier.region_type_ == Frontier::REGION_TYPE::SMALL_GROUP); // small/group 使用更低距离门槛。
+
+      const double min_dist = is_small_like ?        // 根据区域类型设置 candidate 距离门槛。
+                                  small_view_min_candidate_dist_ : // 小区域允许更近 viewpoint，便于快速处理残留。
+                                  min_candidate_dist_;             // 大区域保持原始距离门槛。
+
+      const int max_visib = std::max(1, maxVisibleNum(frontier));  // 计算候选最大可见数，至少为 1。
+      const int visib_thresh = static_cast<int>(static_cast<double>(max_visib) * max_decay); // 保留原始 max_decay 语义。
+
+      vector<Eigen::Vector3d> pts;                   // 当前 frontier 输出的多个候选 viewpoint 坐标。
+      vector<double> ys;                              // 当前 frontier 输出的多个候选 viewpoint yaw。
+
+      for (auto view : frontier.viewpoints_) {        // 遍历已经按区域类型排序的候选 viewpoints。
+        if (static_cast<int>(pts.size()) >= view_num) break; // 达到请求数量后停止。
+        if (view.visib_num_ <= visib_thresh) continue;       // 可见数低于 decay 阈值时跳过；不 break，因为小区域不按 visib 单调排序。
+        if ((view.pos_ - cur_pos).norm() < min_dist) continue; // 距离当前无人机过近时跳过；小区域门槛更低。
+        pts.push_back(view.pos_);                    // 保存候选 viewpoint 坐标。
+        ys.push_back(view.yaw_);                      // 保存候选 viewpoint yaw。
+      }                                               // 严格距离筛选结束。
+
+      if (pts.empty()) {                              // 如果所有候选都因距离过近被过滤。
+        for (auto view : frontier.viewpoints_) {      // 重新遍历排序后的候选 viewpoints。
+          if (static_cast<int>(pts.size()) >= view_num) break; // 达到数量后停止。
+          if (view.visib_num_ <= visib_thresh) continue;       // 仍然保留 visibility decay 门槛。
+          pts.push_back(view.pos_);                  // 忽略距离门槛后保存候选坐标。
+          ys.push_back(view.yaw_);                    // 忽略距离门槛后保存候选 yaw。
+        }                                             // 回退遍历结束。
+      }                                               // 回退结束。
+
+      if (pts.empty()) {                              // 如果 visibility decay 也导致没有候选。
+        const Viewpoint &view = frontier.viewpoints_.front(); // 使用排序第一候选兜底。
+        pts.push_back(view.pos_);                    // 保存兜底坐标。
+        ys.push_back(view.yaw_);                      // 保存兜底 yaw。
+      }                                               // 兜底结束。
+
+      points.push_back(pts);                          // 输出当前 frontier 的候选 viewpoint 列表。
+      yaws.push_back(ys);                             // 输出当前 frontier 的候选 yaw 列表。
+    }                                                 // 当前 id 对应 frontier 扫描结束。
+  }                                                   // ids 遍历结束。
 }
 
 void FrontierFinder::getFrontiers(vector<vector<Eigen::Vector3d>> &clusters) {

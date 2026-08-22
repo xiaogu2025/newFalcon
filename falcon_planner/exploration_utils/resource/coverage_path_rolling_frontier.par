@@ -1,0 +1,4 @@
+PROBLEM_FILE = /home/xiaogu/myproject/falcon_ws/src/FALCON-ros1-noetic/falcon_planner/exploration_utils/resource/coverage_path_rolling_frontier.tsp
+GAIN23 = NO
+OUTPUT_TOUR_FILE =/home/xiaogu/myproject/falcon_ws/src/FALCON-ros1-noetic/falcon_planner/exploration_utils/resource/coverage_path_rolling_frontier.txt
+RUNS = 1
