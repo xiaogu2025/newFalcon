@@ -1,6 +1,6 @@
-NAME : coverage_path_rolling_frontier.549.tour
-COMMENT : Length = 549
-COMMENT : Found by LKH [Keld Helsgaun] Thu Aug 20 15:46:42 2026
+NAME : coverage_path_rolling_frontier.237.tour
+COMMENT : Length = 237
+COMMENT : Found by LKH [Keld Helsgaun] Mon Sep  7 15:41:49 2026
 TYPE : TOUR
 DIMENSION : 3
 TOUR_SECTION

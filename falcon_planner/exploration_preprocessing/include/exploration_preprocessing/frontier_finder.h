@@ -1,6 +1,7 @@
 #ifndef _FRONTIER_FINDER_H_
 #define _FRONTIER_FINDER_H_
 
+#include <cstdint>
 #include <list>
 #include <memory>     // std::shared_ptr / std::unique_ptr，用于保持原始模块接口。
 #include <string>     // std::string，用于区域类型字符串和 CSV 日志路径。
@@ -81,8 +82,19 @@ struct Frontier {
   // Idx of cluster
   int id_;
 
+  // Refresh: Frontier Refresh State；true 表示 refresh_age_ 仍大于 0，因此该 frontier 仍处在短期 refresh 记忆窗口内。
+  bool refreshed_this_cycle_ = false; // Refresh: 等价于 refresh_age_ > 0；FU-RH 仅将它作为 tie-break/诊断信息。
+
+  // Refresh: refresh_age_ 表示“还剩多少个 frontier update cycle 有效”，而不是已经过去了多少轮。
+  int refresh_age_ = 0; // Refresh: 新/重构 frontier 从 refresh_keep_cycles_ 开始，未变化旧 frontier 每次 searchFrontiers() 递减 1。
+
+
   // Complete voxels belonging to the cluster
   vector<Vector3d> cells_;
+  // FU-RH v1.5: UNKNOWN six-neighbor seeds captured once while the Frontier
+  // geometry is created/refreshed.  The planner reads this cache directly and
+  // never rescans every Frontier cell during each planning call.
+  vector<Vector3d> unknown_support_points_;
   vector<Vector3d> expended_cells_;
   // down-sampled voxels filtered by voxel grid filter
   vector<Vector3d> filtered_cells_;
@@ -127,6 +139,22 @@ public:
   void computeFrontiersToVisitRegionAware(const Vector3d &cur_pos, const double &cur_yaw);
 
   void getFrontiers(vector<vector<Vector3d>> &clusters);
+
+  // Refresh: 按当前 frontiers_ 顺序导出 refresh bool；当前轮 id 只用于本轮候选索引，不承担跨轮身份。
+  void getFrontierRefreshStates(vector<uint8_t> &states); // Refresh: 每项等于 (refresh_age_ > 0)，供当前可视化/诊断读取。
+  // Refresh: 按当前 frontiers_ 顺序导出剩余 refresh 周期，供 RViz 与 CSV 直接显示真实计数。
+  void getFrontierRefreshAges(vector<int> &ages); // Refresh: 输出 0..refresh_keep_cycles_，不是 bool 0/1。
+  // FU-RH v1.5: 直接导出 Frontier 构建/刷新时已经保存的 UNKNOWN seed；
+  // 不在规划调用内重新遍历 cells_。输出顺序与当前 frontiers_ 一致。
+  void getFrontierUnknownSupportPoints(vector<vector<Vector3d>> &support_points,
+                                       vector<int> &support_voxel_counts);
+
+  // FU-RH: 导出当前代表 viewpoint 在 frontier.viewpoints_ 中的下标，以及其 visib_num_。
+  // FU-RH: visib_num_ 的现有语义是“可见 frontier cells 数”，不是 unknown voxel 数；这里只用于 CSV 诊断。
+  void getFrontierSelectedViewpointInfo(vector<int> &selected_indices,
+                                        vector<int> &visible_frontier_cells);
+  int getRefreshKeepCycles() const; // Refresh: 返回代码内配置的 refresh 生命周期，用于日志核对运行值。
+  int getRefreshUpdateCycle() const; // Refresh: 返回 searchFrontiers() 已执行次数，用于 CSV 对齐更新轮次。
   void getDormantFrontiers(vector<vector<Vector3d>> &clusters);
   void getTinyFrontiers(vector<vector<Vector3d>> &clusters);
   void getFrontiersVisibleNums(vector<int> &visib_nums);
@@ -136,10 +164,10 @@ public:
   // getFrontierRegionTypes：输出每个当前有效 frontier 的区域类型，0=large，1=small，2=small_group，3=dormant。
   void getFrontierRegionTypes(vector<int> &region_types);
 
-  // getFrontierRegionScalars：输出每个当前有效 frontier 的点数和 bbox 对角线，便于 ExplorationData/日志/后续 TSP 分段使用。
+  // getFrontierRegionScalars：输出每个当前有效 frontier 的点数和 bbox 对角线，供 ExplorationData、CSV 与区域消融分析使用。
   void getFrontierRegionScalars(vector<int> &point_nums, vector<double> &bbox_diags);
 
-  // getFrontierSmallGroupInfo：输出每个当前有效 frontier 的小区域 group id 和 group size，后续 HGrid/TSP 可继续使用。
+  // getFrontierSmallGroupInfo：输出每个当前有效 frontier 的小区域 group id 和 group size，供区域感知 viewpoint 与日志分析使用。
   void getFrontierSmallGroupInfo(vector<int> &group_ids, vector<int> &group_sizes);
 
   // Get viewpoint with highest coverage for each frontier
@@ -172,6 +200,9 @@ private:
   bool haveOverlap(const Vector3d &min1, const Vector3d &max1, const Vector3d &min2,
                    const Vector3d &max2);
   void computeFrontierInfo(Frontier &frontier);
+  // FU-OR v1.5: 每个真实 Frontier update 周期刷新一次六邻域 UNKNOWN seed。
+  // 规划重试只读取缓存，既避免高频 voxel 扫描，也避免保留已探索的陈旧 seed。
+  void refreshFrontierUnknownSupport(Frontier &frontier);
   void downsample(const vector<Vector3d> &cluster_in, vector<Vector3d> &cluster_out);
   void sampleViewpoints(Frontier &frontier);
   void sampleViewpoints3D(Frontier &frontier);
@@ -294,12 +325,12 @@ private:
   double small_group_view_range_ = 4.5;                // 集中探索 viewpoint 允许覆盖同组 frontier average 的最大距离。
   int small_group_max_view_check_ = 8;                 // pairwise group 判断最多检查每个 frontier 前多少个候选 viewpoint，控制计算量。
 
-  // ========================== v17：虚拟引力点 viewpoint 排序参数 ==========================
+  // ========================== Virtual-Attraction Guided Viewpoint Selection 参数 ==========================
   bool enable_virtual_attraction_viewpoint_ = true;      // true：启用虚拟引力点排序；false：完全回到原区域感知排序。
   bool virtual_apply_large_ = true;                      // true：large frontier 也受虚拟引力点排序影响，但仍受可见性比例约束。
   bool virtual_apply_small_ = true;                      // true：small frontier 受虚拟引力点排序影响。
   bool virtual_apply_small_group_ = true;                // true：small_group frontier 受虚拟引力点排序影响，并保留 group_gain tie-break。
-  double virtual_attraction_dist_ = 3.0;                 // 虚拟引力点 A 距离当前无人机的水平距离，单位 m。
+  double virtual_attraction_dist_ = 0.3;                 // 虚拟引力点 A 距离当前无人机的水平距离，单位 m。
   double virtual_visible_keep_ratio_large_ = 0.75;       // large 候选至少保留最大可见数的比例，避免角度好但看不清。
   double virtual_visible_keep_ratio_small_ = 0.60;       // small 候选的可见性保留比例，允许小残留为顺路牺牲少量可见性。
   double virtual_visible_keep_ratio_group_ = 0.55;       // small_group 候选的可见性保留比例，给 group_gain 留出空间。
@@ -307,8 +338,13 @@ private:
   double virtual_range_tie_thresh_ = 0.30;               // 观测半径误差小于该值时认为几乎一样，单位 m。
   double virtual_preferred_view_dist_ = -1.0;            // 推荐观测半径；<=0 时使用 (candidate_rmin_+candidate_rmax_)/2。
 
-  std::string region_viewpoint_csv_path_;              // viewpoint CSV 日志路径；v17 会记录虚拟引力点排序指标。
+  std::string region_viewpoint_csv_path_;              // viewpoint CSV 日志路径；记录虚拟引力点排序与当前 refresh 状态。
   bool region_viewpoint_csv_initialized_ = false;      // CSV 是否成功初始化；失败时只关闭日志，不影响规划。
+
+
+  // Refresh: 直接在代码中设置 refresh 生命周期；当前不从 ROS/YAML 覆盖，修改此值即可做 N=1/3/5 实验。
+  int refresh_keep_cycles_ = 3; // Refresh: N=3 时新/重构 frontier 在产生轮、后续第1轮、后续第2轮保持 true，第3轮变 false。
+  int refresh_update_cycle_ = 0; // Refresh: 每调用一次 searchFrontiers() 加 1，明确记录 frontier update cycle。
 
   // Utils
   MapServer::Ptr map_server_;

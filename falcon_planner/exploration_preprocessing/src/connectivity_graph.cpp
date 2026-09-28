@@ -1,5 +1,9 @@
 #include "exploration_preprocessing/connectivity_graph.h"
 
+#include <fstream>
+#include <sstream>
+#include <stack>
+
 namespace fast_planner {
 
 void ConnectivityGraph::addNode(ConnectivityNode::Ptr node) {
@@ -48,6 +52,12 @@ ConnectivityNode::Ptr ConnectivityGraph::getNode(const int &id) {
     return nullptr;
   }
   return nodes_[id];
+}
+
+ConnectivityNode::ConstPtr ConnectivityGraph::getNodeConst(const int &id) const {
+  const auto it = nodes_.find(id);
+  if (it == nodes_.end()) return nullptr;
+  return it->second;
 }
 
 void ConnectivityGraph::getNodeNum(int &num) { num = nodes_.size(); }
@@ -321,6 +331,62 @@ void ConnectivityGraph::findDisconnectedNodes(std::set<int> &disconnected_nodes)
   // time cost
   ros::Time t2 = ros::Time::now();
   // std::cout << "time cost for finding disconnected nodes: " << (t2 - t1).toSec() << std::endl;
+}
+
+void ConnectivityGraph::computeUnknownConnectedComponents(
+    std::unordered_map<int, int> &component_by_node,
+    std::vector<std::vector<int>> &component_nodes) const {
+  // FU-RH v1.5: A component is defined by complete transitive UNKNOWN
+  // connectivity.  Therefore F1-U2-U3-...-Up-F2 puts F1 and F2 in the same
+  // object even when they do not share a seed node directly.
+  component_by_node.clear();
+  component_nodes.clear();
+
+  // nodes_ 是 unordered_map。先排序 UNKNOWN id，避免同一地图快照仅因哈希
+  // 遍历顺序不同而得到不同对象 id，进而在完全同代价时产生随机目标跳变。
+  std::vector<int> unknown_node_ids;
+  unknown_node_ids.reserve(nodes_.size());
+  for (const auto &entry : nodes_) {
+    if (entry.second && entry.second->type_ == ConnectivityNode::TYPE::UNKNOWN)
+      unknown_node_ids.push_back(entry.first);
+  }
+  std::sort(unknown_node_ids.begin(), unknown_node_ids.end());
+
+  for (const int start_id : unknown_node_ids) {
+    if (component_by_node.count(start_id) > 0) {
+      continue;
+    }
+
+    const int component_id = static_cast<int>(component_nodes.size());
+    component_nodes.emplace_back();
+    std::queue<int> queue;
+    queue.push(start_id);
+    component_by_node[start_id] = component_id;
+
+    while (!queue.empty()) {
+      const int node_id = queue.front();
+      queue.pop();
+      component_nodes[component_id].push_back(node_id);
+
+      const auto node_it = nodes_.find(node_id);
+      if (node_it == nodes_.end() || !node_it->second) continue;
+      for (const auto &edge : node_it->second->neighbors_) {
+        if (edge.type_ != ConnectivityEdge::TYPE::UNKNOWN || edge.cost_ >= 499.0)
+          continue;
+        const auto neighbor_it = nodes_.find(edge.id2_);
+        if (neighbor_it == nodes_.end() || !neighbor_it->second ||
+            neighbor_it->second->type_ != ConnectivityNode::TYPE::UNKNOWN ||
+            component_by_node.count(edge.id2_) > 0) {
+          continue;
+        }
+        component_by_node[edge.id2_] = component_id;
+        queue.push(edge.id2_);
+      }
+    }
+
+    std::sort(component_nodes[component_id].begin(),
+              component_nodes[component_id].end());
+  }
 }
 
 bool ConnectivityGraph::saveConnectivityGraph(const std::string &file_path) {

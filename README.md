@@ -449,5 +449,145 @@ grid_tour2_
 
 核心思想：Frontier Refresh 提供“地图刚在哪里产生了新的探索边界状态”，TSP 提供“当前全局首先要处理哪个 HGrid 区域”，两者联合得到 Active Exploration Progress；EP-SOP 用偏序关系保护当前探索区域不被后续 TSP 区域提前抢占，但不改变 CFP 候选范围、不改变原运动代价、不重复求 SOP。
 
+论文语句：
+利用探索进展状态约束 SOP 的局部目标切换，使规划结果保持空间连续性，减少 frontier 目标在不同探索区域之间的非必要跳跃。
 
 
+
+生成的.csv日志文件要能涵盖新的内容，可以通过.csv文件分析结果；修改的部分要每一行写清注释；无关内容，错误的，修改过的部分保证代码干净，注释部分对应现版本代码，不要产生歧义。
+
+
+继续当前活动区域问题的处理太绝对了；
+
+
+
+frontier_id
+owner_cell_id
+
+target_pos
+target_yaw
+
+viewpoint_index
+visible_frontier_cells
+
+motion_cost
+reachable
+
+unknown_support_cells
+support_voxel_count
+
+refresh_age
+region_type
+
+territory_index
+mapping_status
+
+filtered_component_count
+filtered_sample_count
+filtered_touches_cell_boundary
+
+filtered_residual
+subgrid_residual
+
+
+                 TSDF / Occupancy Map
+                         │
+                         ▼
+               searchFrontiers()
+                         │
+        ┌────────────────┴────────────────┐
+        │                                 │
+ Frontier geometry                  updated bbox
+        │                                 │
+        ▼                                 ▼
+ sample viewpoints              HGrid update
+ Region-aware                   CCL per cell
+ Small groups                   FREE/UNKNOWN nodes
+ Virtual attraction             FREE/PORTAL/UNKNOWN edges
+        │                                 │
+        ▼                                 │
+ one representative viewpoint             │
+        │                                 │
+        ├──── cached 6-neighbor UNKNOWN ──┤
+        │                                 │
+        ▼                                 ▼
+  FURHFrontierState            UNKNOWN graph components
+        │                                 │
+        └───────────┬─────────────────────┘
+                    ▼
+          Frontier → UNKNOWN Object
+                    │
+                    ▼
+       choose object representative
+                    │
+            current motion cost
+                    │
+                    ▼
+            compute W and H
+                    │
+                    ▼
+           Object ATSP matrix
+          current → object : raw
+          object → object  : W×raw
+          object → current : 0
+                    │
+                    ▼
+                   LKH
+                    │
+              object order
+                    │
+                    ▼
+             only first object
+                    │
+          member Frontier sorted
+           by current motion cost
+                    │
+                    ▼
+        DEFAULT/MEDIUM real A*
+                    │
+            ┌───────┴────────┐
+            │                │
+        EOWI usable       EOWI skipped
+            │                │
+  yaw-only / one insert      │
+            └───────┬────────┘
+                    ▼
+          position + yaw B-spline
+                    │
+                    ▼
+             PUB_TRAJ safety
+                    │
+             actual publish
+                    │
+                    ▼
+       pending USS → commitment
+                    │
+                    ▼
+              EXEC_TRAJ
+                    │
+     covered / end / 3s periodic
+                    │
+                    └────→ 下一轮
+
+
+
+新版独有：
+Frontier六邻域 UNKNOWN
+        ↓
+unknown_support_points_
+        ↓
+exact mapping
+        ↓
+9/27 fixed probe
+        ↓
+NEARBY_NODE
+        ↓
+FILTERED_COMPONENT旁路
+        ↓
+UNKNOWN connected component
+
+
+
+
+
+MAN_ARM_GESTURE设置为enable。

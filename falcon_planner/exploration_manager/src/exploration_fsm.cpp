@@ -6,7 +6,9 @@
 #include "tic_toc.h"
 #include "traj_utils/planning_visualization.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -98,9 +100,15 @@ void ExplorationFSM::init(ros::NodeHandle &nh) {
   fd_->triggered_ = false;
 
   frontier_ready_ = false;
+  plan_fail_streak_ = 0;
+  next_plan_retry_time_ = ros::Time(0);
+  plan_fail_retry_delay_ = 0.5;
   finish_cleanup_done_ = false;
   runtime_log_open_ = false;
   runtime_log_path_.clear();
+  last_runtime_log_time_ = ros::Time(0);
+  last_runtime_plan_ros_time_ = -1.0;
+  last_runtime_log_state_ = -1;
   initRuntimeLog();
 
   /* Ros sub, pub and timer */
@@ -273,34 +281,6 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
           }
           std = std::sqrt(std / vec.size());
         };
-        auto calc_mean_std2 = [](const std::vector<std::pair<double, double>> &vec,
-                                pair<double, double> &mean, pair<double, double> &std,
-                                pair<double, double> &max, pair<double, double> &min) {
-          mean.first = 0.0;
-          mean.second = 0.0;
-          std.first = 0.0;
-          std.second = 0.0;
-          max.first = -1e10;
-          max.second = -1e10;
-          min.first = 1e10;
-          min.second = 1e10;
-          for (auto v : vec) {
-            mean.first += v.first;
-            mean.second += v.second;
-            max.first = std::max(max.first, v.first);
-            max.second = std::max(max.second, v.second);
-            min.first = std::min(min.first, v.first);
-            min.second = std::min(min.second, v.second);
-          }
-          mean.first /= vec.size();
-          mean.second /= vec.size();
-          for (auto v : vec) {
-            std.first += (v.first - mean.first) * (v.first - mean.first);
-            std.second += (v.second - mean.second) * (v.second - mean.second);
-          }
-          std.first = std::sqrt(std.first / vec.size());
-          std.second = std::sqrt(std.second / vec.size());
-        };
 
         double mean, std, max, min;
         calc_mean_std(expl_manager_->ee_->frontier_times_, mean, std, max, min);
@@ -315,18 +295,6 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
         calc_mean_std(expl_manager_->ee_->connectivity_graph_times_, mean, std, max, min);
         ROS_INFO("[FSM] Connectivity graph times: mean %.6lf, std %.6lf, max %.6lf, min %.6lf", mean,
                 std, max, min);
-
-        pair<double, double> mean2, std2, max2, min2;
-        calc_mean_std2(expl_manager_->ee_->cp_times_, mean2, std2, max2, min2);
-        ROS_INFO(
-            "[FSM] CP times: mean %.6lf, %.6lf, std %.6lf, %.6lf, max %.6lf, %.6lf, min %.6lf, %.6lf",
-            mean2.first, mean2.second, std2.first, std2.second, max2.first, max2.second, min2.first,
-            min2.second);
-        calc_mean_std2(expl_manager_->ee_->sop_times_, mean2, std2, max2, min2);
-        ROS_INFO("[FSM] SOP times: mean %.6lf, %.6lf, std %.6lf, %.6lf, max %.6lf, %.6lf, min %.6lf, "
-                "%.6lf",
-                mean2.first, mean2.second, std2.first, std2.second, max2.first, max2.second,
-                min2.first, min2.second);
       }
     }
 
@@ -345,6 +313,12 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
   }
 
   case PLAN_TRAJ: {
+    const ros::Time plan_now = ros::Time::now();
+    if (!next_plan_retry_time_.isZero() && plan_now < next_plan_retry_time_) {
+      ROS_WARN_THROTTLE(0.5, "[FSM] Plan retry throttled after failure streak=%d",
+                        plan_fail_streak_);
+      break;
+    }
     int cur_cell_id, cur_center_id;
     expl_manager_->hierarchical_grid_->getLayerPositionCellCenterId(0, fd_->odom_pos_, cur_cell_id,
                                                                     cur_center_id);
@@ -429,11 +403,26 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
     // Exploration plannner main function
     int res = callExplorationPlanner();
     if (res == SUCCEED) {
+      plan_fail_streak_ = 0;
+      next_plan_retry_time_ = ros::Time(0);
       transitState(PUB_TRAJ, "FSM");
     } else if (res == FAIL) { // Keep trying to replan
+      expl_manager_->discardPendingFURHTarget();
+      ++plan_fail_streak_;
       fd_->static_state_ = true;
-      ROS_WARN("[FSM] Plan fail");
+      next_plan_retry_time_ = ros::Time::now() + ros::Duration(plan_fail_retry_delay_);
+      const int refreshed_frontier_count =
+          expl_manager_->updateFrontierStruct(fd_->odom_pos_, fd_->odom_yaw_);
+      if (refreshed_frontier_count == 0) {
+        ROS_WARN("[FSM] Finish exploration after plan failure: refreshed frontier set is empty");
+        transitState(FINISH, "FSM");
+      } else {
+        ROS_WARN("[FSM] Plan fail streak=%d, force-refreshed frontiers=%d, retry after %.2fs",
+                 plan_fail_streak_, refreshed_frontier_count, plan_fail_retry_delay_);
+      }
     } else if (res == NO_GRID) {
+      plan_fail_streak_ = 0;
+      next_plan_retry_time_ = ros::Time(0);
       fd_->static_state_ = true;
       ROS_WARN("[FSM] Finish exploration: No grid");
 
@@ -450,7 +439,8 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
   }
 
   case PUB_TRAJ: {
-    bool safe = planner_manager_->checkTrajCollision();
+    bool safe = planner_manager_->checkTrajCollision(); // FU-RH: 只有当前新轨迹通过发布前安全检查，pending target 才允许后续提交为 RUC。
+    bool replaced_with_safe_initial = false; // FU-RH: 标记本轮是否把 FU-RH 新轨迹替换成旧的安全 initial trajectory。
     // if (!safe) {
     //   ROS_ERROR("[FSM] Replan: collision detected on the trajectory before publishing");
     //   fd_->static_state_ = true;
@@ -460,6 +450,8 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
 
     if (!safe) {
       ROS_ERROR("[FSM] Collision detected on the trajectory before publishing");
+      replaced_with_safe_initial = true; // FU-RH: 当前准备发布的轨迹已经不再代表本轮 Frontier target。
+      expl_manager_->discardPendingFURHTarget(); // FU-RH: 安全 fallback 不能更新 RUC，因此立即丢弃本轮 pending USS。
 
       planner_manager_->local_data_.position_traj_ =
           planner_manager_->local_data_.init_traj_bspline_;
@@ -548,7 +540,10 @@ void ExplorationFSM::FSMCallback(const ros::TimerEvent &e) {
     double dt = (ros::Time::now() - fd_->newest_traj_.start_time).toSec();
     // ROS_BLUE_STREAM("[FSM] Traj dt: " << dt);
     if (dt > 0.0) {
-      bspline_pub_.publish(fd_->newest_traj_);
+      bspline_pub_.publish(fd_->newest_traj_); // FU-RH: 真实下发轨迹；只有这一时刻才满足 RUC 的“已执行目标”语义。
+      if (!replaced_with_safe_initial) { // FU-RH: 只有发布的仍是本轮 FU-RH 新轨迹时才能提交 pending USS。
+        expl_manager_->confirmFURHTargetPublished(); // FU-RH: 两阶段提交第二阶段，RUC=最近一次真实 publish Frontier 的 USS。
+      }
       fd_->static_state_ = false;
       transitState(EXEC_TRAJ, "FSM");
 
@@ -740,8 +735,32 @@ void ExplorationFSM::visualize() {
     last_dormant_frontier_ids.push_back(i);
   }
 
-  visualization_->drawLines(ed_ptr->grid_tour2_, 0.1, PlanningVisualization::Color::Blue2(),
-                            "hgrid_tour_mc", 0, PlanningVisualization::PUBLISHER::HGRID);
+  // FU-OR: 仿照 mid 版全局 tour 的画法，蓝色折线表示当前快照的完整对象顺序：
+  // UAV -> 第1对象实际目标 -> 第2对象代表 -> ...。该图只用于解释 LKH 输出。
+  visualization_->drawLines(ed_ptr->frontier_tour_, 0.1,
+                            PlanningVisualization::Color::Blue2(),
+                            "fuor_object_tour", 0,
+                            PlanningVisualization::PUBLISHER::HGRID);
+
+  // 在每个对象代表旁标出 1-based 访问次序；已有 id 直接覆盖，只清理对象数
+  // 减少后多出来的旧编号，避免每次可视化都额外发布一轮 DELETE marker。
+  static int last_fuor_order_label_count = 0;
+  const int current_fuor_order_label_count =
+      std::max(0, static_cast<int>(ed_ptr->frontier_tour_.size()) - 1);
+  for (int order = current_fuor_order_label_count + 1;
+       order <= last_fuor_order_label_count; ++order) {
+    visualization_->drawText(Eigen::Vector3d::Zero(), "", 0.45,
+                             PlanningVisualization::Color::Blue2(),
+                             "fuor_object_order", order,
+                             PlanningVisualization::PUBLISHER::HGRID);
+  }
+  for (int order = 1; order < static_cast<int>(ed_ptr->frontier_tour_.size()); ++order) {
+    visualization_->drawText(ed_ptr->frontier_tour_[order], std::to_string(order), 0.45,
+                             PlanningVisualization::Color::Blue2(),
+                             "fuor_object_order", order,
+                             PlanningVisualization::PUBLISHER::HGRID);
+  }
+  last_fuor_order_label_count = current_fuor_order_label_count;
 
   // Draw global top viewpoints info
   visualization_->drawSpheres(ed_ptr->points_, 0.2, PlanningVisualization::Color::DeepGreen(),
@@ -847,6 +866,9 @@ void ExplorationFSM::clearVisMarker() {
   visualization_->drawSpheres({}, 0.2, Vector4d(0, 0, 1, 1), "refined_pts", 0, 6);
   visualization_->drawLines({}, {}, 0.05, Vector4d(0.5, 0, 1, 1), "refined_view", 0, 6);
   visualization_->drawLines({}, 0.07, Vector4d(0, 0, 1, 1), "refined_tour", 0, 6);
+  visualization_->drawLines({}, 0.1, PlanningVisualization::Color::Blue2(),
+                            "fuor_object_tour", 0,
+                            PlanningVisualization::PUBLISHER::HGRID);
   visualization_->drawSpheres({}, 0.1, Vector4d(0, 0, 1, 1), "B-Spline", 0, 0);
   visualization_->drawLines({}, {}, 0.03, Vector4d(1, 0, 0, 1), "current_pose", 0, 6);
 }
@@ -875,7 +897,7 @@ void ExplorationFSM::frontierCallback(const ros::TimerEvent &e) {
     ft->getTinyFrontiers(ed->tiny_frontiers_);
     ft->getFrontierBoxes(ed->frontier_boxes_);
     ft->getFrontierRegionTypes(ed->frontier_region_types_); // 保存每个 frontier 的 large/small/small_group 类型。
-    ft->getFrontierRegionScalars(ed->frontier_point_nums_, ed->frontier_bbox_diags_); // 保存点数和 bbox 尺寸，供日志和后续 TSP 分段使用。
+    ft->getFrontierRegionScalars(ed->frontier_point_nums_, ed->frontier_bbox_diags_); // 保存点数和 bbox 尺寸，供区域感知日志与 FU-RH 消融分析。
     ft->getFrontierSmallGroupInfo(ed->frontier_small_group_ids_, ed->frontier_small_group_sizes_); // 保存小区域集中探索 group 信息。
     ft->getTopViewpointsInfoRegionAware(fd_->odom_pos_, fd_->odom_yaw_,
                                         ed->points_, ed->yaws_, ed->averages_); // 输出区域感知排序后的代表 viewpoint，接口仍保持 points/yaws/averages。
@@ -997,7 +1019,7 @@ void ExplorationFSM::initRuntimeLog() {
   const std::string log_root = workspace_root + "/log";
 
   // 每次运行创建一个带时间戳的独立子目录，避免 runtime_state.csv 被下一次运行覆盖。
-  const std::string run_dir = log_root + "/eowi_" + timestampString();
+  const std::string run_dir = log_root + "/furh_" + timestampString(); // FU-RH: 每次实验单独目录，名称直接对应当前方法。
 
   // 先创建 workspace/log，再创建 workspace/log/eowi_YYYYMMDD_HHMMSS。
   if (!makeDirectoryIfNeeded(log_root) || !makeDirectoryIfNeeded(run_dir)) {
@@ -1006,7 +1028,7 @@ void ExplorationFSM::initRuntimeLog() {
     return;
   }
 
-  // 最终日志文件：~/myproject/falcon_ws/log/eowi_YYYYMMDD_HHMMSS/runtime_state.csv。
+  // FU-RH: 最终日志文件：~/myproject/falcon_ws/log/furh_YYYYMMDD_HHMMSS/runtime_state.csv。
   runtime_log_path_ = run_dir + "/runtime_state.csv";
   runtime_log_file_.open(runtime_log_path_, std::ios::out);
   if (!runtime_log_file_.is_open()) {
@@ -1015,27 +1037,73 @@ void ExplorationFSM::initRuntimeLog() {
     return;
   }
   runtime_log_open_ = true;
-  runtime_log_file_ << "ros_time,state,"
-                    << "pos_x,pos_y,pos_z,"
-                    << "vel_x,vel_y,vel_z,speed,yaw,"
-                    << "next_pos_x,next_pos_y,next_pos_z,"
-                    << "next_goal_x,next_goal_y,next_goal_z,next_yaw,"
-                    << "eowi_used,eowi_base_time,eowi_inserted_time,"
-                    << "eowi_pos_insert_count,eowi_yaw_only_count,frontier_count"
-                    << std::endl;
+runtime_log_file_ << "ros_time,state," // FU-RH: 基础时间与 FSM 状态。
+                  << "pos_x,pos_y,pos_z," // FU-RH: UAV 当前实际位置。
+                  << "vel_x,vel_y,vel_z,speed,yaw," // FU-RH: UAV 当前速度与 yaw。
+                  << "next_pos_x,next_pos_y,next_pos_z," // FU-RH: 本轮唯一 Frontier target viewpoint。
+                  << "next_goal_x,next_goal_y,next_goal_z,next_yaw," // FU-RH: 局部轨迹真实终点与目标 yaw。
+                  << "eowi_used,eowi_base_time,eowi_inserted_time," // FU-RH: EOWI 仍作为目标确定后的末端小优化。
+                  << "eowi_pos_insert_count,eowi_yaw_only_count,frontier_count," // FU-RH: EOWI 插入量与当前 frontier 数。
+                  << "furh_plan_ros_time,furh_refresh_cycle,furh_refresh_keep," // FU-RH: 规划快照与 Refresh 时序信息。
+                  << "furh_total_frontiers,furh_refresh_active_frontiers,furh_max_refresh_age,furh_current_cell," // FU-RH: 当前 Frontier/HGrid 概况。
+                  << "furh_mode,furh_reachable_count,furh_supportful_count,furh_supportless_count," // FU-RH: 单目标模式与 Frontier 可执行/USS 质量。
+	                  << "furh_local_candidate_count,furh_global_candidate_count,furh_local_to_global_fallback,furh_local_retry_count,furh_failed_local_count," // FU-RH v1.1: LOCAL失败统计。
+	                  << "furh_topology_cache_hit,furh_territory_count,fuor_object_count,fuor_connected_object_count,fuor_singleton_object_count,fuor_max_object_frontier_count," // FU-OR v1.5.2: 保留原对象数量字段。
+	                  << "fuor_reachability_admission_enabled,fuor_terminal_return_enabled,fuor_routing_object_count,fuor_admission_excluded_object_count,fuor_unreachable_representative_object_count," // FU-OR v1.5.2: 记录两个开关与实际矩阵对象集合。
+	                  << "furh_mapping_exact_count,furh_mapping_nearby_count,furh_mapping_filtered_count,furh_filtered_residual_count,furh_subgrid_residual_count," // FU-OR v1.5.2: 映射诊断继续保持原顺序和原语义。
+	                  << "furh_residual_candidate_count,furh_residual_ledger_size,furh_residual_blocked_count,"
+	                  << "furh_collector_state,furh_collector_exit_trigger,furh_collector_candidate_count,furh_collector_waiting_refresh,"
+	                  << "furh_baseline_frontier,furh_baseline_motion_cost,furh_all_unreachable_refresh_streak,"
+	                  << "furh_representative_recovery_attempted,furh_representative_recovery_selected,fsm_plan_fail_streak,fsm_retry_remaining,"
+                  << "furh_commit_active_before,furh_commit_generation,furh_commit_size,furh_commit_cells," // FU-RH: 本轮规划开始前已确认 RUC。
+                  << "furh_commit_expanded_size,furh_commit_expanded_cells," // FU-RH: 固定一跳 Expanded RUC。
+                  << "furh_target_frontier,fuor_target_object_id,fuor_target_object_frontier_count,fuor_target_object_singleton,furh_target_owner_cell,furh_target_rank,furh_target_motion_cost," // FU-OR: 最终对象及其 Frontier 代表。
+                  << "furh_target_support_cell_count,furh_target_support_voxel_count,furh_target_support_cells,furh_target_local_overlap,furh_target_score," // FU-RH: USS、LOCAL overlap 与实际评分。
+	                  << "furh_target_refresh_age,furh_target_region_type,furh_target_viewpoint_index,furh_target_visible_frontier_cells," // FU-RH: 目标 Refresh/区域/代表 viewpoint 诊断；visibility 是可见 frontier cells 数。
+	                  << "furh_target_territory_index,furh_target_unknown_node_count,furh_target_portal_group_count,"
+	                  << "furh_target_adjacent_territory_count,furh_target_same_active_region,furh_target_mapping_status,"
+	                  << "furh_target_filtered_component_count,furh_target_filtered_sample_count,furh_target_filtered_residual,"
+	                  << "furh_target_residual_type,furh_target_topology_tail,furh_target_in_spatial_neighborhood,"
+	                  << "furh_target_residual_ledger_match,furh_target_touches_map_boundary,furh_target_residual_no_progress,furh_target_residual_signature_cells,"
+                  << "furh_target_x,furh_target_y,furh_target_z,furh_target_yaw," // FU-RH: 最终实际 viewpoint。
+                  << "fuor_target_object_W,fuor_target_object_H,fuor_target_object_raw_return,fuor_target_object_weighted_return," // FU-OR v1.5.2: 目标对象的排序权重与回程矩阵项，不替代实际 target motion cost。
+                  << "furh_pending_valid,furh_commit_confirmed,furh_commit_active_after,furh_commit_cells_after," // FU-RH: 两阶段提交与真实执行后的 RUC。
+                  << "furh_trajectory_attempts,furh_trajectory_failures," // FU-RH: 候选排序到实际轨迹成功之间的工程行为。
+	                  << "furh_support_ms,furh_cost_ms,furh_decision_ms,fuor_object_matrix_ms,fuor_object_tsp_ms," // FU-OR v1.5.2: 保留已有阶段耗时。
+	                  << "fuor_terminal_object_id,fuor_route_start_cost,fuor_route_raw_transition_cost,fuor_route_transition_cost,fuor_route_raw_return_cost,fuor_route_return_cost,fuor_route_total_cost,fuor_route_edge_summary," // FU-OR v1.5.2: 同时记录 J(pi) 的基础边、加权边、末端回程和逐边明细。
+	                  << "furh_topology_ms,furh_trajectory_ms,furh_total_plan_ms," // FU-OR v1.5.2: 拓扑、真实轨迹和完整规划耗时仍使用原定义。
+                  << "furh_candidate_summary,fuor_object_summary,fuor_object_order,furh_support_summary,furh_commit_transition" // FU-OR: 可离线复盘 Frontier→对象→代表→顺序。
+                  << std::endl;
   runtime_log_file_.flush();
   ROS_INFO("[FSM] Runtime state log opened: %s", runtime_log_path_.c_str());
 }
 
+
 void ExplorationFSM::writeRuntimeLog(const ros::Time &stamp) {
-  // 只在日志打开、已有里程计、探索真正开始后记录。INIT/WAIT_TRIGGER 阶段目标点还没有意义。
+  // FU-RH: 只在探索开始且已有 odometry 时记录；PlanningRuntimeStats 始终来自最近一次 FU-RH 规划/提交快照。
   if (!runtime_log_open_ || !runtime_log_file_.is_open()) return;
   if (!fd_ || !fd_->have_odom_) return;
   if (state_ == INIT || state_ == WAIT_TRIGGER || state_ == FINISH || finish_cleanup_done_) return;
   if (!expl_manager_ || !expl_manager_->ed_) return;
 
-  auto ed = expl_manager_->ed_;
-  const double speed = fd_->odom_vel_.norm();
+  auto ed = expl_manager_->ed_; // FU-RH: 基础 next_pos/next_goal/EOWI 字段继续来自现有 ExplorationData。
+  const auto &s = expl_manager_->getPlanningRuntimeStats(); // FU-RH: 只读最近一次单目标决策和 RUC 两阶段提交快照。
+  const bool new_plan_snapshot =
+      std::fabs(s.plan_ros_time - last_runtime_plan_ros_time_) > 1e-9;
+  const bool state_changed = static_cast<int>(state_) != last_runtime_log_state_;
+  if (!new_plan_snapshot && !state_changed && !last_runtime_log_time_.isZero() &&
+      stamp >= last_runtime_log_time_ &&
+      (stamp - last_runtime_log_time_).toSec() < 0.1) {
+    return; // FU-OR: 高频 odometry 复用同一规划快照时不重复拼接 100+ 列长字符串。
+  }
+  last_runtime_log_time_ = stamp;
+  last_runtime_plan_ros_time_ = s.plan_ros_time;
+  last_runtime_log_state_ = static_cast<int>(state_);
+  const double speed = fd_->odom_vel_.norm(); // FU-RH: 保留原 UAV 实际速度模长。
+  const double retry_remaining = next_plan_retry_time_.isZero()
+                                     ? 0.0
+                                     : std::max(0.0, (next_plan_retry_time_ - stamp).toSec());
+
   runtime_log_file_ << std::fixed << std::setprecision(6)
                     << stamp.toSec() << ","
                     << fd_->state_str_[int(state_)] << ","
@@ -1049,9 +1117,70 @@ void ExplorationFSM::writeRuntimeLog(const ros::Time &stamp) {
                     << ed->eowi_base_time_ << "," << ed->eowi_inserted_time_ << ","
                     << ed->eowi_inserted_waypoints_.size() << ","
                     << ed->eowi_yaw_only_yaws_.size() << ","
-                    << ed->frontiers_.size()
-                    << std::endl;
+                    << ed->frontiers_.size() << ","
+                    << s.plan_ros_time << "," << s.refresh_update_cycle << "," << s.refresh_keep_cycles << ","
+                    << s.total_frontier_count << "," << s.refresh_active_frontier_count << "," << s.max_refresh_age << "," << s.current_cell_id << ","
+                    << s.mode << "," << s.reachable_count << "," << s.supportful_count << "," << s.supportless_count << ","
+                    << s.local_candidate_count << "," << s.global_candidate_count << "," << s.local_to_global_fallback << ","
+                    << s.local_retry_count << "," << s.failed_local_count << ","
+                    << s.topology_cache_hit << "," << s.territory_count << ","
+                    << s.object_count << "," << s.connected_object_count << ","
+                    << s.singleton_object_count << "," << s.max_object_frontier_count << ","
+                    << s.reachability_admission_enabled << "," // FU-OR v1.5.2: 当前规划快照使用的可达准入开关。
+                    << s.terminal_return_enabled << "," // FU-OR v1.5.2: 当前规划快照使用的末端回程开关。
+                    << s.routing_object_count << "," // FU-OR v1.5.2: 实际进入当前对象矩阵的对象数。
+                    << s.admission_excluded_object_count << "," // FU-OR v1.5.2: 准入开启时被排除的对象数。
+                    << s.unreachable_representative_object_count << "," // FU-OR v1.5.2: 已进入矩阵但 current 边为高代价的对象数。
+                    << s.mapping_exact_count << "," << s.mapping_nearby_count << ","
+                    << s.mapping_filtered_count << "," << s.filtered_residual_count << ","
+                    << s.subgrid_residual_count << "," << s.residual_candidate_count << ","
+                    << s.residual_ledger_size << "," << s.residual_blocked_count << ","
+                    << s.collector_state << "," << s.collector_exit_trigger << ","
+                    << s.collector_candidate_count << "," << s.collector_waiting_refresh << ","
+                    << s.baseline_frontier_id << "," << s.baseline_motion_cost << ","
+                    << s.all_unreachable_refresh_streak << ","
+                    << s.representative_recovery_attempted << "," << s.representative_recovery_selected << ","
+                    << plan_fail_streak_ << "," << retry_remaining << ","
+                    << s.commit_active_before << "," << s.commit_generation << "," << s.commit_size << "," << s.commit_cells << ","
+                    << s.commit_expanded_size << "," << s.commit_expanded_cells << ","
+                    << s.target_frontier_id << "," << s.target_object_id << ","
+                    << s.target_object_frontier_count << "," << s.target_object_singleton << ","
+                    << s.target_owner_cell_id << "," << s.target_rank << "," << s.target_motion_cost << ","
+                    << s.target_support_cell_count << "," << s.target_support_voxel_count << "," << s.target_support_cells << "," << s.target_local_overlap << "," << s.target_score << ","
+                    << s.target_refresh_age << "," << s.target_region_type << "," << s.target_viewpoint_index << "," << s.target_visible_frontier_cells << ","
+                    << s.target_territory_index << "," << s.target_unknown_node_count << ","
+                    << s.target_portal_group_count << "," << s.target_adjacent_territory_count << ","
+                    << s.target_same_active_region << "," << s.target_mapping_status << ","
+                    << s.target_filtered_component_count << ","
+                    << s.target_filtered_sample_count << ","
+                    << s.target_filtered_residual << ","
+                    << s.target_residual_type << "," << s.target_topology_tail << ","
+                    << s.target_in_spatial_neighborhood << "," << s.target_residual_ledger_match << ","
+                    << s.target_touches_map_boundary << "," << s.target_residual_no_progress << ","
+                    << s.target_residual_signature_cells << ","
+                    << s.target_x << "," << s.target_y << "," << s.target_z << "," << s.target_yaw << ","
+                    << s.target_object_uncertainty_weight << "," // FU-OR v1.5.2: 目标对象离开边的 W；真实 target_motion_cost 保持原值。
+                    << s.target_object_return_weight << "," // FU-OR v1.5.2: 目标对象末端回程系数 H。
+                    << s.target_object_raw_return_cost << "," // FU-OR v1.5.2: 目标对象代表到规划起点的基础回程估计。
+                    << s.target_object_weighted_return_cost << "," // FU-OR v1.5.2: 目标对象的 W×H×return 排序矩阵项。
+                    << s.pending_valid << "," << s.commit_confirmed << "," << s.commit_active_after << "," << s.commit_cells_after << ","
+                    << s.trajectory_attempts << "," << s.trajectory_failures << ","
+                    << s.support_time_ms << "," << s.cost_time_ms << "," << s.decision_time_ms << ","
+                    << s.object_matrix_time_ms << "," << s.object_tsp_time_ms << ","
+                    << s.terminal_object_id << "," // FU-OR v1.5.2: 当前最终对象顺序的末对象编号。
+                    << s.route_start_cost << "," // FU-OR v1.5.2: J(pi) 的 current->first 未加权起始项。
+                    << s.route_raw_transition_cost << "," // FU-OR v1.5.2: 相同对象顺序下所有未加权 object->object 基础边之和。
+                    << s.route_transition_cost << "," // FU-OR v1.5.2: J(pi) 的所有 W_source×object-edge 之和。
+                    << s.route_raw_return_cost << "," // FU-OR v1.5.2: 末对象代表到本轮规划起点的未加权回程边。
+                    << s.route_return_cost << "," // FU-OR v1.5.2: J(pi) 的 W_last×H_last×return 末端项。
+                    << s.route_total_cost << "," // FU-OR v1.5.2: 起始项、过渡项和回程项之和。
+                    << s.route_edge_summary << "," // FU-OR v1.5.2: 每条最终排序边的 raw/W/H/weighted 细节；内部不含逗号。
+                    << s.topology_time_ms << "," << s.trajectory_time_ms << "," << s.total_plan_time_ms << ","
+                    << s.candidate_summary << "," << s.object_summary << "," << s.object_order << ","
+                    << s.support_summary << "," << s.commit_transition
+                    << '\n';
 }
+
 
 void ExplorationFSM::closeRuntimeLogAndStopTimers() {
   // FINISH 状态只允许清理一次。否则 exec_timer_ 100Hz 会重复进入 FINISH 并持续输出。

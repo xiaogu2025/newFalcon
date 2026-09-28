@@ -1,6 +1,11 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -85,6 +90,49 @@ struct GridCell {
   }
 };
 
+// FU-RH v1.5: 一个当前快照中的 UNKNOWN 连通对象。member_frontiers
+// 保存所有通过任意长度 UNKNOWN 路径连通的 Frontier；节点数量只用于日志，
+// 不再派生 N/P/A、portal 或区域类别。
+struct FURHUnknownTerritory {
+  std::vector<int> member_frontiers;
+  int unknown_node_count = 0;
+};
+
+// FU-OR v1.5: 被原 HGrid CCL 阈值过滤的小 UNKNOWN 分量旁路索引。
+// 它只保存在旁路索引中，不生成 Connectivity Graph 节点，因此不会改变 cell*10+center_id
+// 的原节点编号和每 cell 最多 10 个主图子空间的约束；命中它的 Frontier 转 singleton。
+struct FURHFilteredUnknownComponent {
+  int sampled_voxel_count = 0;
+  bool touches_cell_boundary = false;
+};
+
+// FU-OR v1.5: support point 到 UNKNOWN 图节点/过滤分量的映射结果。
+// EXACT_NODE / NEARBY_NODE 可进入 UNKNOWN 聚合对象；FILTERED_COMPONENT 表示命中了 CCL
+// 已经识别但未放入主图的小 UNKNOWN 分量；SUBGRID_RESIDUAL 表示仍未获得结构映射。
+enum class FURHUnknownMappingStatus : uint8_t {
+  EXACT_NODE = 0,
+  NEARBY_NODE = 1,
+  SUBGRID_RESIDUAL = 2,
+  NO_UNKNOWN_SUPPORT = 3,
+  INVALID_CELL = 4,
+  FILTERED_COMPONENT = 5
+};
+
+// FU-RH v1.4: HGrid 对一组当前 Frontier 的一次性拓扑/过滤分量输出。
+struct FrontierUnknownTopology {
+  std::vector<FURHUnknownTerritory> territories;
+  std::vector<int> frontier_to_territory;
+  std::vector<int> frontier_seed_counts;
+  std::vector<int> frontier_exact_seed_counts;
+  std::vector<int> frontier_nearby_seed_counts;
+  std::vector<FURHUnknownMappingStatus> frontier_mapping_status;
+  std::vector<int> frontier_filtered_component_counts;
+  std::vector<int> frontier_filtered_sample_counts;
+  std::vector<bool> frontier_filtered_touches_cell_boundary;
+  std::vector<bool> frontier_filtered_residual;
+  std::vector<bool> frontier_subgrid_residual;
+};
+
 // Class definition for a uniform grid (one layer in the hierarchical grid)
 class UniformGrid {
 public:
@@ -107,6 +155,7 @@ public:
     double consistency_gain_;
 
     int min_unknown_num_; // Minimum number of unknown voxels in an active cell
+    double min_unknown_num_scale_; // CCL UNKNOWN 小分量阈值比例；按 2D/3D 采样数计算。
 
     double unknown_penalty_factor_;
 
@@ -132,6 +181,7 @@ public:
       std::cout << "Verbose: " << verbose_ << std::endl;
       std::cout << "Consistency gain: " << consistency_gain_ << std::endl;
       std::cout << "Minimum unknown num: " << min_unknown_num_ << std::endl;
+      std::cout << "Minimum unknown scale: " << min_unknown_num_scale_ << std::endl;
       std::cout << "Unknown penalty factor: " << unknown_penalty_factor_ << std::endl;
       std::cout << "Epsilon: " << epsilon_ << std::endl;
       std::cout << "-------------------" << std::endl;
@@ -149,6 +199,20 @@ public:
   int positionToGridCellId(const Position &pos);
   void positionToGridCellId(const Position &pos, int &id);
   void positionToGridCellCenterId(const Position &pos, int &cell_id, int &center_id);
+
+  // FU-RH v1.4: support point 优先映射主图 UNKNOWN；失败后只做 2D 9 点/3D 27 点
+  // 采样地址哈希查询，同时返回被过滤 UNKNOWN 分量信息。禁止逐 component/voxel 最近点扫描。
+  bool positionToUnknownNodeId(const Position &pos, int &cell_id, int &node_id,
+                               FURHUnknownMappingStatus &mapping_status,
+                               uint64_t &filtered_component_key,
+                               int &filtered_sample_count,
+                               bool &filtered_touches_cell_boundary);
+
+  // FU-RH v1.5: seed 映射 + UNKNOWN-only 传递连通分量 + Frontier 对象聚合。
+  // 映射失败只在结果中保留 -1，随后由 ExplorationManager 建立 singleton。
+  void buildFrontierUnknownTopology(
+      const std::vector<std::vector<Position>> &support_points,
+      FrontierUnknownTopology &topology);
 
   void getGridCellIdsInBBox(const Position &bbox_min, const Position &bbox_max,
                             std::vector<int> &cell_ids);
@@ -267,6 +331,10 @@ public:
   void getNearbyCellIds(const int &id, std::vector<int> &nearby_cell_ids) {
     nearby_cell_ids = uniform_grid_[id].nearby_cells_ids_;
   }
+  // FU-RH v1.3: 仅做空间范围查询；二维时返回 Chebyshev 邻域（含对角），
+  // 不修改 nearby_cells_ids_，因此不会改变 Connectivity Graph 的轴向连接语义。
+  void getSpatialNeighborhood(const int &id, const int &hops,
+                              std::vector<int> &cell_ids) const;
   // Eigen::MatrixXd getCostMatrix() { return cost_matrix_; }
   const std::vector<std::vector<double>> &getCostMatrix() { return cost_matrix_; }
   void getSpaceDecompTime(double &time) { time = space_decomp_time_; }
@@ -305,6 +373,20 @@ private:
   std::vector<std::vector<Eigen::Vector3d>> ccl_voxels_color_;
   std::vector<std::vector<std::pair<int, int>>> ccl_free_unknown_states_and_centers_idx_;
 
+  // FU-RH v1.4: 被 CCL 原阈值过滤的小 UNKNOWN 旁路索引。
+  // 第一维为 cell；address->local component 为 O(1) 查询，不参与主 Connectivity Graph。
+  std::vector<std::vector<FURHFilteredUnknownComponent>> filtered_unknown_components_;
+  std::vector<std::unordered_map<int, int>> filtered_unknown_component_by_address_;
+
+  void saveFilteredUnknownComponent(
+      const int &cell_id, const std::unordered_set<int> &voxel_addrs,
+      const int &sampled_voxel_count, const bool &touches_cell_boundary);
+  bool findUnknownNodeBySampleAddress(const int &cell_id, const int &address,
+                                      int &node_id) const;
+  bool findFilteredUnknownBySampleAddress(
+      const int &cell_id, const int &address, uint64_t &component_key,
+      int &sampled_voxel_count, bool &touches_cell_boundary) const;
+
   // Connectivity graph
   ConnectivityGraph::Ptr connectivity_graph_;
 
@@ -342,6 +424,13 @@ public:
                                           const Position &update_bbox_max);
   void updateHierarchicalGridFrontierInfo(const Position &update_bbox_min,
                                           const Position &update_bbox_max);
+
+  // FU-RH v1.5: level-0 默认调用；不修改 Frontier 或地图，仅导出当前
+  // UNKNOWN 连通对象快照，不构建 HGrid/SOP 访问序列。
+  void buildFrontierUnknownTopology(
+      const int &level,
+      const std::vector<std::vector<Position>> &support_points,
+      FrontierUnknownTopology &topology);
 
   // Cost matrix calculation for global planning
   void calculateCostMatrix2(const Position &cur_pos, const Eigen::Vector3d &cur_vel,
@@ -392,12 +481,19 @@ public:
     uniform_grids_[level].getCellCenterFrontiers(cell_id, center_id, frontier_ids, frontier_vps);
   }
 
-  // getLayerNearbyCellIds：把 UniformGrid 已有的 nearby_cells_ids_ 暴露给 ExplorationManager。
-  // 这个接口不新建连接关系，也不修改 connectivity_graph_；它只读取 HGrid 初始化时建立的拓扑邻接 cell。
-  // v14 local frontier pool 用它定义“当前位置附近”的候选 cell，避免使用欧氏距离半径筛选 frontier。
+  // 兼容接口：读取 HGrid 初始化时已有的 nearby cell，不参与 FU-OR 对象排序。
   void getLayerNearbyCellIds(const int &level, const int &cell_id,
                              std::vector<int> &nearby_cell_ids) {
     uniform_grids_[level].getNearbyCellIds(cell_id, nearby_cell_ids);
+  }
+
+  // 兼容接口：读取当前 cell 的空间邻域；FU-OR v1.5 不调用它建立候选类别。
+  void getLayerSpatialNeighborhood(const int &level, const int &cell_id,
+                                   const int &hops,
+                                   std::vector<int> &cell_ids) const {
+    cell_ids.clear();
+    if (level < 0 || level >= static_cast<int>(uniform_grids_.size())) return;
+    uniform_grids_[level].getSpatialNeighborhood(cell_id, hops, cell_ids);
   }
 
   void getLayerPositionCellCenterId(const int &level, const Position &pos, int &cell_id,

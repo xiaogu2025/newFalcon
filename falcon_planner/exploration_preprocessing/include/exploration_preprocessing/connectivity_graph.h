@@ -1,6 +1,13 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <memory>
+#include <queue>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <ros/ros.h>
@@ -109,6 +116,7 @@ public:
   void removeNode(const int &id);
   void clearNodes();
   ConnectivityNode::Ptr getNode(const int &id);
+  ConnectivityNode::ConstPtr getNodeConst(const int &id) const;
   void getNodeNum(int &num);
   int getNodeNum();
   void getNodePositions(std::vector<Position> &node_positions);
@@ -123,6 +131,14 @@ public:
                                     std::vector<ConnectivityEdge::TYPE> &edges_types);
 
   void findDisconnectedNodes(std::set<int> &disconnected_nodes);
+
+  // FU-RH v1.5: Compute transitive connected components of the UNKNOWN-only
+  // graph.  Only valid UNKNOWN edges (cost < 499) are traversed.  The returned
+  // component ids exist only for the current graph snapshot and are used to
+  // aggregate frontiers; they are never persisted across map updates.
+  void computeUnknownConnectedComponents(
+      std::unordered_map<int, int> &component_by_node,
+      std::vector<std::vector<int>> &component_nodes) const;
 
   bool saveConnectivityGraph(const std::string &file_path);
   bool loadConnectivityGraph(const std::string &file_path);

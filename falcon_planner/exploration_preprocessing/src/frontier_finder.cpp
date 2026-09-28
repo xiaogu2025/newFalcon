@@ -10,6 +10,7 @@
 #include <limits>     // std::numeric_limits，用于安全初始化。
 #include <sstream>    // std::ostringstream，用于日志字符串拼接。
 #include <unordered_map> // std::unordered_map，用于小区域 group 的并查集映射。
+#include <unordered_set> // FU-RH: 去重 frontier 边界六邻域中的 UNKNOWN voxel address。
 
 #include "exploration_preprocessing/frontier_finder.h"
 #include "pathfinding/path_cost_evaluator.h"
@@ -22,6 +23,9 @@ FrontierFinder::FrontierFinder(ros::NodeHandle &nh, const shared_ptr<MapServer> 
   frontier_flag_ = vector<bool>(voxel_num, false);
 
   nh.param("/frontier_finder/cluster_min", cluster_min_, -1);
+  // Refresh: refresh_keep_cycles_ 暂时只由 frontier_finder.h 中的代码值控制，避免 ROS 参数默认值 1 覆盖手动设置的 3/5。
+  refresh_keep_cycles_ = std::max(1, refresh_keep_cycles_); // Refresh: 防止代码值被误设为 0 或负数导致 refresh 状态立即失效。
+  ROS_INFO("[FrontierRefresh] keep_cycles=%d (direct-code setting)", refresh_keep_cycles_); // Refresh: 启动日志明确打印真正生效的 N。
   nh.param("/frontier_finder/cluster_size_xy", cluster_size_xy_, -1.0);
   nh.param("/frontier_finder/cluster_size_z", cluster_size_z_, -1.0);
   nh.param("/frontier_finder/min_candidate_dist", min_candidate_dist_, -1.0);
@@ -57,11 +61,11 @@ FrontierFinder::FrontierFinder(ros::NodeHandle &nh, const shared_ptr<MapServer> 
   nh.param("/frontier_finder/small_group_view_range", small_group_view_range_, 4.5);                         // 小区域 group viewpoint 覆盖距离。
   nh.param("/frontier_finder/small_group_max_view_check", small_group_max_view_check_, 8);                   // 每对 frontier 最多检查多少个候选 viewpoint。
 
-  nh.param("/frontier_finder/enable_virtual_attraction_viewpoint", enable_virtual_attraction_viewpoint_, true);          // true：启用 v17 虚拟引力点 viewpoint 排序。
+  nh.param("/frontier_finder/enable_virtual_attraction_viewpoint", enable_virtual_attraction_viewpoint_, true);          // true：启用 Virtual-Attraction Guided Viewpoint Selection。
   nh.param("/frontier_finder/virtual_apply_large", virtual_apply_large_, true);                                        // true：large frontier 也启用虚拟引力点排序。
   nh.param("/frontier_finder/virtual_apply_small", virtual_apply_small_, true);                                        // true：small frontier 启用虚拟引力点排序。
   nh.param("/frontier_finder/virtual_apply_small_group", virtual_apply_small_group_, true);                            // true：small_group frontier 启用虚拟引力点排序。
-  nh.param("/frontier_finder/virtual_attraction_dist", virtual_attraction_dist_, 3.0);                                  // 虚拟引力点在当前 yaw 前方的距离。
+  nh.param("/frontier_finder/virtual_attraction_dist", virtual_attraction_dist_, 0.3);                                  // 虚拟引力点在当前 yaw 前方的距离。
   nh.param("/frontier_finder/virtual_visible_keep_ratio_large", virtual_visible_keep_ratio_large_, 0.75);               // large 的可见性保留比例。
   nh.param("/frontier_finder/virtual_visible_keep_ratio_small", virtual_visible_keep_ratio_small_, 0.60);               // small 的可见性保留比例。
   nh.param("/frontier_finder/virtual_visible_keep_ratio_group", virtual_visible_keep_ratio_group_, 0.55);               // small_group 的可见性保留比例。
@@ -109,7 +113,16 @@ FrontierFinder::~FrontierFinder() {}
 
 void FrontierFinder::searchFrontiers() {
   ros::Time t1 = ros::Time::now();
+  ++refresh_update_cycle_; // Refresh: 一次 searchFrontiers() 就定义为一个新的 frontier update cycle。
   tmp_frontiers_.clear();
+
+  // Refresh: 未变化、继续保留在 frontiers_ 中的旧 frontier 在每个 update cycle 消耗一个剩余 refresh 周期。
+  for (auto &frontier : frontiers_) {
+    if (frontier.refresh_age_ > 0) { // Refresh: 只有仍有剩余周期时才执行递减，避免 age 变成负数。
+      --frontier.refresh_age_; // Refresh: N=3 的旧 frontier 按 3->2->1->0 演化。
+    }
+    frontier.refreshed_this_cycle_ = (frontier.refresh_age_ > 0); // Refresh: 递减后再判定，消除 0 仍保持 true 的 off-by-one。
+  }
 
   // Bounding box of updated region
   Vector3d update_min, update_max;
@@ -613,11 +626,30 @@ void FrontierFinder::computeFrontierInfo(Frontier &ftr) {
       ftr.box_min_[i] = min(ftr.box_min_[i], cell[i]);
       ftr.box_max_[i] = max(ftr.box_max_[i], cell[i]);
     }
+
   }
   ftr.average_ /= double(ftr.cells_.size());
 
   // Compute downsampled cluster
   downsample(ftr.cells_, ftr.filtered_cells_);
+}
+
+void FrontierFinder::refreshFrontierUnknownSupport(Frontier &frontier) {
+  frontier.unknown_support_points_.clear();
+  std::unordered_set<int> unknown_addresses;
+  for (const auto &cell : frontier.cells_) {
+    Eigen::Vector3i frontier_index;
+    map_server_->getTSDF()->positionToIndex(cell, frontier_index);
+    for (const auto &neighbor : sixNeighbors(frontier_index)) {
+      if (!map_server_->getOccupancyGrid()->isInMap(neighbor) ||
+          map_server_->getOccupancy(neighbor) != voxel_mapping::OccupancyType::UNKNOWN)
+        continue;
+      const int address = toadr(neighbor);
+      if (!unknown_addresses.insert(address).second) continue;
+      frontier.unknown_support_points_.push_back(
+          map_server_->getTSDF()->indexToPosition(neighbor));
+    }
+  }
 }
 
 void FrontierFinder::computeFrontiersToVisit() {
@@ -632,7 +664,9 @@ void FrontierFinder::computeFrontiersToVisit() {
     // sampleViewpoints3D(tmp_ftr);
     if (!tmp_ftr.viewpoints_.empty()) {
       ++new_num;
-      list<Frontier>::iterator inserted = frontiers_.insert(frontiers_.end(), tmp_ftr);
+      tmp_ftr.refresh_age_ = refresh_keep_cycles_; // Refresh: 本轮新/重构 frontier 是新的 refresh event，直接获得完整 N 轮剩余周期。
+      tmp_ftr.refreshed_this_cycle_ = (tmp_ftr.refresh_age_ > 0); // Refresh: bool 只由 age 是否大于 0 决定，避免状态含义分叉。
+      list<Frontier>::iterator inserted = frontiers_.insert(frontiers_.end(), tmp_ftr); // Refresh: 整个 Frontier 对象拷贝进入 frontiers_，refresh_age_ 与 bool 会一起传递。
       // Sort the viewpoints by coverage fraction, best view in front
       sort(inserted->viewpoints_.begin(), inserted->viewpoints_.end(),
            [](const Viewpoint &v1, const Viewpoint &v2) { return v1.visib_num_ > v2.visib_num_; });
@@ -677,7 +711,9 @@ void FrontierFinder::computeFrontiersToVisitRegionAware(const Vector3d &cur_pos,
 
     if (!tmp_ftr.viewpoints_.empty()) {  // 有候选 viewpoint 才能作为可访问 frontier。
       ++new_num;                         // 统计本轮新增有效 frontier。
-      list<Frontier>::iterator inserted = frontiers_.insert(frontiers_.end(), tmp_ftr); // 插入有效 frontier 列表。
+      tmp_ftr.refresh_age_ = refresh_keep_cycles_; // Refresh: changed old frontier 已被删除；重新 region-grow 的 tmp frontier 作为新 refresh event 从 N 开始。
+      tmp_ftr.refreshed_this_cycle_ = (tmp_ftr.refresh_age_ > 0); // Refresh: refresh bool 与 age 统一，N>0 时本轮必为 true。
+      list<Frontier>::iterator inserted = frontiers_.insert(frontiers_.end(), tmp_ftr); // Refresh: 整体复制 Frontier，内部 refresh 字段不会因 id 重新编号而丢失。
 
       std::sort(inserted->viewpoints_.begin(), inserted->viewpoints_.end(),             // 先按原始可见数量排序，作为大区域默认顺序。
                 [](const Viewpoint &v1, const Viewpoint &v2) {                          // 原始比较器：可见 frontier cells 越多越靠前。
@@ -703,6 +739,7 @@ void FrontierFinder::computeFrontiersToVisitRegionAware(const Vector3d &cur_pos,
   int idx = 0;                                    // 当前帧 frontier id 从 0 重新编号。
   for (auto &ft : frontiers_) {                   // 遍历所有有效 frontier，包括旧保留和新加入。
     ft.id_ = idx++;                               // 注意：该 id 只是当前帧列表下标，不是跨帧稳定身份。
+    refreshFrontierUnknownSupport(ft);            // FU-OR: 当前真实 update 只刷新一次 seed；规划重试不扫描。
   }                                               // id 重置结束。
 
   for (auto &ft : frontiers_) {                   // 遍历所有有效 frontier。
@@ -725,7 +762,7 @@ void FrontierFinder::initRegionAwareViewpointCsv() {
   const std::string log_dir = home_dir + "/myproject/falcon_ws/log"; // 日志目录与现有 FALCON 日志保持一致。
   const std::string mkdir_cmd = std::string("mkdir -p ") + log_dir;  // 创建日志目录命令。
   std::system(mkdir_cmd.c_str());                                    // 创建目录；失败也不影响规划。
-  region_viewpoint_csv_path_ = log_dir + "/falcon_v17_virtual_attraction_viewpoints.csv"; // v17 专用 CSV：记录区域类型与虚拟引力点排序指标。
+  region_viewpoint_csv_path_ = log_dir + "/falcon_furh_region_viewpoints.csv"; // FU-RH: 辅助 viewpoint 日志使用当前方法名，避免与旧版本实验文件混淆。
 
   std::ofstream ofs(region_viewpoint_csv_path_, std::ios::out); // 覆盖写入表头，保证每次运行日志干净。
   if (!ofs.is_open()) {                                         // 文件打开失败时。
@@ -733,7 +770,8 @@ void FrontierFinder::initRegionAwareViewpointCsv() {
     return;                                                     // 不启用 CSV，但规划继续。
   }                                                             // 文件打开检查结束。
 
-  ofs << "ros_time,frontier_id,region_type,point_num,bbox_diag,group_id,group_size,"
+  ofs << "ros_time,refresh_update_cycle,refresh_keep_cycles,frontier_id,refresh_age,refresh_active," // Refresh: 每个 frontier 行先记录 refresh 周期状态。
+      << "region_type,point_num,bbox_diag,group_id,group_size," // Refresh: 保留原区域分类字段，和 refresh 状态同一行对齐。
       << "viewpoint_num,max_visib,selected_index,selected_score,selected_group_gain,"
       << "selected_visib,selected_x,selected_y,selected_z,selected_yaw,"
       << "virtual_enable,virtual_A_x,virtual_A_y,virtual_A_z,virtual_desired_yaw,"
@@ -782,7 +820,11 @@ void FrontierFinder::writeRegionAwareViewpointCsvRow(const Frontier &frontier,
 
   ofs << std::fixed << std::setprecision(6)                       // 固定小数格式，便于 pandas 读入。
       << ros::Time::now().toSec() << ","                          // 当前 ROS 时间。
+      << refresh_update_cycle_ << ","                              // Refresh: 当前 frontier update cycle，便于离线追踪 3->2->1->0。
+      << refresh_keep_cycles_ << ","                               // Refresh: 本次运行真正生效的 refresh 生命周期 N。
       << frontier.id_ << ","                                      // 当前帧 frontier id。
+      << frontier.refresh_age_ << ","                              // Refresh: 当前 frontier 剩余 refresh 周期。
+      << (frontier.refreshed_this_cycle_ ? 1 : 0) << ","           // Refresh: 记录 refresh_age_>0 的短期时序状态；FU-RH 只用于 tie-break/诊断。
       << regionTypeToString(frontier.region_type_) << ","         // 区域类型字符串。
       << frontier.point_num_ << ","                               // frontier 点数。
       << frontier.bbox_diag_ << ","                               // bbox 对角线。
@@ -972,7 +1014,7 @@ Vector3d FrontierFinder::buildVirtualAttractionPoint(const Frontier &frontier,
                                                 const double &cur_yaw) const {
   // 原始项目的 sampleViewpoints() 在 frontier.average_ 的水平圆环上采样 viewpoint。
   // 也就是说，候选 viewpoint 的 z 默认等于 frontier.average_.z()，姿态只使用 yaw，不使用 pitch/roll。
-  // 因此 v17 第一版不引入三维姿态，也不把虚拟点做成真正 3D 力场，只把虚拟点投影到原始候选采样平面。
+  // 当前实现不引入三维姿态，也不把虚拟点做成真正 3D 力场，只把虚拟点投影到原始候选采样平面。
   Vector3d attraction = cur_pos;                                             // 先复制当前无人机位置，保留 x/y 的真实参考。
   attraction.x() += virtual_attraction_dist_ * std::cos(cur_yaw);             // 沿当前 yaw 正前方移动 L 米，得到虚拟点 x。
   attraction.y() += virtual_attraction_dist_ * std::sin(cur_yaw);             // 沿当前 yaw 正前方移动 L 米，得到虚拟点 y。
@@ -1083,7 +1125,7 @@ void FrontierFinder::sortViewpointsByRegionType(const Vector3d &cur_pos,
   for (auto &frontier : frontiers_) {                                        // 遍历当前所有有效 frontier。
     if (frontier.viewpoints_.empty()) continue;                              // 没有候选 viewpoint 时跳过，正常不会发生。
 
-    const bool use_virtual = isVirtualAttractionEnabledForFrontier(frontier); // 判断该 frontier 是否启用 v17 虚拟引力点排序。
+    const bool use_virtual = isVirtualAttractionEnabledForFrontier(frontier); // 判断该 frontier 是否启用虚拟引力点排序。
 
     for (auto &view : frontier.viewpoints_) {                                // 遍历该 frontier 的每个候选 viewpoint。
       int group_gain = 0;                                                    // 当前候选 viewpoint 的 group 覆盖收益。
@@ -1309,6 +1351,73 @@ void FrontierFinder::getFrontiers(vector<vector<Eigen::Vector3d>> &clusters) {
     clusters.push_back(frontier.cells_);
   // clusters.push_back(frontier.filtered_cells_);
 }
+
+void FrontierFinder::getFrontierRefreshStates(vector<uint8_t> &states) {
+  states.clear();
+  states.reserve(frontiers_.size());
+  for (const auto &frontier : frontiers_) {
+    states.push_back(frontier.refreshed_this_cycle_ ? 1 : 0);
+  }
+}
+
+// Refresh: 导出每个当前 frontier 的剩余 refresh 周期；RViz/CSV 应直接使用该整数而不是 bool 状态。
+void FrontierFinder::getFrontierRefreshAges(vector<int> &ages)
+{
+  ages.clear(); // Refresh: 每次按当前 frontiers_ 重新生成，避免残留上一轮数量。
+  ages.reserve(frontiers_.size()); // Refresh: 预留当前 frontier 数量，保证输出与 frontiers_ 一一对应。
+  for (const auto &frontier : frontiers_)
+  {
+    ages.push_back(frontier.refresh_age_); // Refresh: 输出真实 0..N 剩余次数，N=3/5 时 RViz 可直接看到对应数字。
+  }
+}
+
+// FU-OR: 导出当前有效 Frontier 在本次真实 update 中缓存的 UNKNOWN seed。
+// seed 严格复用 sixNeighbors()，但 getter 本身不再扫描 cells_ 或 voxel map。
+void FrontierFinder::getFrontierUnknownSupportPoints(
+    vector<vector<Vector3d>> &support_points,
+    vector<int> &support_voxel_counts) {
+  support_points.clear(); // 仅重建输出数组，不重新计算 seed。
+  support_voxel_counts.clear(); // 与 support_points 一一对应。
+  support_points.reserve(frontiers_.size()); // FU-RH: 按当前有效 frontier 数量预分配，避免循环内反复扩容。
+  support_voxel_counts.reserve(frontiers_.size()); // FU-RH: 与当前 frontier 数量保持完全一致。
+
+  for (const auto &frontier : frontiers_) { // FU-RH v1.5: 只读取 Frontier refresh 时已经生成的 seed 缓存。
+    support_voxel_counts.push_back(
+        static_cast<int>(frontier.unknown_support_points_.size()));
+    support_points.push_back(frontier.unknown_support_points_);
+  }
+}
+
+// FU-RH: 导出当前代表 viewpoint 的原始候选下标及其既有可见 frontier cells 数。
+// FU-RH: 这些值用于解释目标选择，不改变 Region-aware / Virtual-attraction viewpoint 模块本身。
+void FrontierFinder::getFrontierSelectedViewpointInfo(
+    vector<int> &selected_indices,
+    vector<int> &visible_frontier_cells) {
+  selected_indices.clear(); // FU-RH: 清空上一轮结果，保证当前周期数据对齐。
+  visible_frontier_cells.clear(); // FU-RH: 清空上一轮结果，保证当前周期数据对齐。
+  selected_indices.reserve(frontiers_.size()); // FU-RH: 输出长度严格对应当前有效 frontier 数量。
+  visible_frontier_cells.reserve(frontiers_.size()); // FU-RH: 输出长度严格对应当前有效 frontier 数量。
+
+  for (const auto &frontier : frontiers_) { // FU-RH: 当前周期逐 frontier 输出代表 viewpoint 信息。
+    const int selected_index = frontier.selected_viewpoint_index_; // FU-RH: 读取 getTopViewpointsInfoRegionAware() 已记录的代表 viewpoint 下标。
+    selected_indices.push_back(selected_index); // FU-RH: 保存下标；-1 表示当前没有合法代表 viewpoint 记录。
+
+    int visible_cells = -1; // FU-RH: -1 明确表示无法从当前代表 viewpoint 读取 visib_num_。
+    if (selected_index >= 0 && selected_index < static_cast<int>(frontier.viewpoints_.size())) { // FU-RH: 只有下标合法时读取已有可见性。
+      visible_cells = frontier.viewpoints_[selected_index].visib_num_; // FU-RH: 复用现有“可见 frontier cells 数”，不把它误写成 unknown 可见量。
+    }
+    visible_frontier_cells.push_back(visible_cells); // FU-RH: 保存诊断值，与 frontier 顺序一一对应。
+  }
+}
+
+int FrontierFinder::getRefreshKeepCycles() const { // Refresh: 提供只读运行参数给 ExplorationManager CSV。
+  return refresh_keep_cycles_; // Refresh: 返回代码内真正生效的 N，不依赖 ROS parameter server。
+}
+
+int FrontierFinder::getRefreshUpdateCycle() const { // Refresh: 提供统一 update cycle 编号给 RViz/CSV 分析。
+  return refresh_update_cycle_; // Refresh: 该值每次 searchFrontiers() 自增一次。
+}
+
 
 void FrontierFinder::getDormantFrontiers(vector<vector<Vector3d>> &clusters) {
   clusters.clear();

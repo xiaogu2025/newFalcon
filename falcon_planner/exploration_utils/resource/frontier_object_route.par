@@ -1,0 +1,5 @@
+PROBLEM_FILE = /home/xiaogu/myproject/falcon_ws/src/FALCON-ros1-noetic/falcon_planner/exploration_utils/resource/frontier_object_route.tsp
+GAIN23 = NO
+OUTPUT_TOUR_FILE = /home/xiaogu/myproject/falcon_ws/src/FALCON-ros1-noetic/falcon_planner/exploration_utils/resource/frontier_object_route.txt
+RUNS = 1
+SEED = 1

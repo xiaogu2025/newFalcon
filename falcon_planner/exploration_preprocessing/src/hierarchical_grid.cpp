@@ -1,5 +1,8 @@
 #include <pcl/kdtree/kdtree_flann.h>
 
+#include <queue>
+#include <set>
+
 #include "exploration_preprocessing/hierarchical_grid.h"
 
 namespace fast_planner {
@@ -172,6 +175,8 @@ UniformGrid::UniformGrid(ros::NodeHandle &nh, const Config &config,
   ccl_voxels_addr_.resize(uniform_grid_.size());
   ccl_voxels_color_.resize(uniform_grid_.size());
   ccl_free_unknown_states_and_centers_idx_.resize(uniform_grid_.size());
+  filtered_unknown_components_.resize(uniform_grid_.size());
+  filtered_unknown_component_by_address_.resize(uniform_grid_.size());
 
   for (unsigned int i = 0; i < uniform_grid_.size(); ++i) {
     Position bbox_min = uniform_grid_[i].bbox_min_;
@@ -226,6 +231,34 @@ void UniformGrid::positionToGridCellId(const Position &pos, int &id) {
   id = positionToGridCellId(pos);
 }
 
+void UniformGrid::getSpatialNeighborhood(const int &id, const int &hops,
+                                         std::vector<int> &cell_ids) const {
+  cell_ids.clear();
+  if (id < 0 || id >= static_cast<int>(uniform_grid_.size()) || hops < 0) return;
+
+  const int xy_size = config_.num_cells_x_ * config_.num_cells_y_;
+  const int cx = id % config_.num_cells_x_;
+  const int cy = (id / config_.num_cells_x_) % config_.num_cells_y_;
+  const int cz = id / xy_size;
+  const int z_hops = config_.use_2d_grids_ ? 0 : hops;
+
+  for (int dz = -z_hops; dz <= z_hops; ++dz) {
+    const int z = cz + dz;
+    if (z < 0 || z >= config_.num_cells_z_) continue;
+    for (int dy = -hops; dy <= hops; ++dy) {
+      const int y = cy + dy;
+      if (y < 0 || y >= config_.num_cells_y_) continue;
+      for (int dx = -hops; dx <= hops; ++dx) {
+        const int x = cx + dx;
+        if (x < 0 || x >= config_.num_cells_x_) continue;
+        cell_ids.push_back(x + y * config_.num_cells_x_ + z * xy_size);
+      }
+    }
+  }
+  std::sort(cell_ids.begin(), cell_ids.end());
+  cell_ids.erase(std::unique(cell_ids.begin(), cell_ids.end()), cell_ids.end());
+}
+
 void UniformGrid::positionToGridCellCenterId(const Position &pos, int &cell_id, int &center_id) {
   cell_id = -1;
   center_id = -1;
@@ -275,6 +308,346 @@ void UniformGrid::positionToGridCellCenterId(const Position &pos, int &cell_id, 
 
   // CHECK_GE(cell_id, 0) << "Invalid cell id in positionToGridCellCenterId";
   // CHECK_GE(center_id, 0) << "Invalid center id in positionToGridCellCenterId";
+}
+
+void UniformGrid::saveFilteredUnknownComponent(
+    const int &cell_id, const std::unordered_set<int> &voxel_addrs,
+    const int &sampled_voxel_count, const bool &touches_cell_boundary) {
+  if (cell_id < 0 || cell_id >= static_cast<int>(filtered_unknown_components_.size()) ||
+      voxel_addrs.empty())
+    return;
+
+  FURHFilteredUnknownComponent component;
+  component.sampled_voxel_count = sampled_voxel_count;
+  component.touches_cell_boundary = touches_cell_boundary;
+  const int local_component_id =
+      static_cast<int>(filtered_unknown_components_[cell_id].size());
+  filtered_unknown_components_[cell_id].push_back(component);
+  auto &address_index = filtered_unknown_component_by_address_[cell_id];
+  for (const int address : voxel_addrs) address_index[address] = local_component_id;
+}
+
+bool UniformGrid::findUnknownNodeBySampleAddress(
+    const int &cell_id, const int &address, int &node_id) const {
+  node_id = -1;
+  if (cell_id < 0 || cell_id >= static_cast<int>(uniform_grid_.size())) return false;
+  const auto &component_meta = ccl_free_unknown_states_and_centers_idx_[cell_id];
+  const auto &component_voxels = ccl_voxels_addr_[cell_id];
+  const int component_count = static_cast<int>(
+      std::min(component_meta.size(), component_voxels.size()));
+  for (int component = 0; component < component_count; ++component) {
+    if (component_meta[component].first != 1 ||
+        component_voxels[component].count(address) == 0)
+      continue;
+    const int center_id = static_cast<int>(uniform_grid_[cell_id].centers_free_.size()) +
+                          component_meta[component].second;
+    const int candidate_node_id = cell_id * 10 + center_id;
+    const auto node = connectivity_graph_->getNodeConst(candidate_node_id);
+    if (!node || node->type_ != ConnectivityNode::TYPE::UNKNOWN) continue;
+    node_id = candidate_node_id;
+    return true;
+  }
+  return false;
+}
+
+bool UniformGrid::findFilteredUnknownBySampleAddress(
+    const int &cell_id, const int &address, uint64_t &component_key,
+    int &sampled_voxel_count, bool &touches_cell_boundary) const {
+  component_key = 0;
+  sampled_voxel_count = 0;
+  touches_cell_boundary = false;
+  if (cell_id < 0 ||
+      cell_id >= static_cast<int>(filtered_unknown_component_by_address_.size()))
+    return false;
+  const auto &address_index = filtered_unknown_component_by_address_[cell_id];
+  const auto it = address_index.find(address);
+  if (it == address_index.end()) return false;
+  const int local_component_id = it->second;
+  if (local_component_id < 0 ||
+      local_component_id >= static_cast<int>(filtered_unknown_components_[cell_id].size()))
+    return false;
+  const auto &component = filtered_unknown_components_[cell_id][local_component_id];
+  component_key =
+      (static_cast<uint64_t>(static_cast<uint32_t>(cell_id)) << 32) |
+      static_cast<uint32_t>(local_component_id);
+  sampled_voxel_count = component.sampled_voxel_count;
+  touches_cell_boundary = component.touches_cell_boundary;
+  return true;
+}
+
+bool UniformGrid::positionToUnknownNodeId(
+    const Position &pos, int &cell_id, int &node_id,
+    FURHUnknownMappingStatus &mapping_status,
+    uint64_t &filtered_component_key, int &filtered_sample_count,
+    bool &filtered_touches_cell_boundary) {
+  cell_id = -1;
+  node_id = -1;
+  filtered_component_key = 0;
+  filtered_sample_count = 0;
+  filtered_touches_cell_boundary = false;
+  mapping_status = FURHUnknownMappingStatus::INVALID_CELL;
+  if (!map_server_->getTSDF()->isInBox(pos)) return false;
+  cell_id = positionToGridCellId(pos);
+  if (cell_id < 0 || cell_id >= static_cast<int>(uniform_grid_.size())) return false;
+
+  // support point 来自 FrontierFinder 的当前 UNKNOWN 六邻域；再次确认地图状态，
+  // 防止 Frontier refresh 与 HGrid update 之间的瞬时变化被错误回退映射。
+  if (map_server_->getOccupancy(pos) != voxel_mapping::OccupancyType::UNKNOWN) {
+    mapping_status = FURHUnknownMappingStatus::NO_UNKNOWN_SUPPORT;
+    return false;
+  }
+
+  int center_id = -1;
+  positionToGridCellCenterId(pos, cell_id, center_id);
+  if (center_id >= 0) {
+    const int free_count = static_cast<int>(uniform_grid_[cell_id].centers_free_.size());
+    if (center_id >= free_count) {
+      const int exact_node_id = cell_id * 10 + center_id;
+      const auto exact_node = connectivity_graph_->getNodeConst(exact_node_id);
+      if (exact_node && exact_node->type_ == ConnectivityNode::TYPE::UNKNOWN) {
+        node_id = exact_node_id;
+        mapping_status = FURHUnknownMappingStatus::EXACT_NODE;
+        return true;
+      }
+    }
+  }
+
+  // FU-RH v1.4: 精确映射失败后，不再扫描周围 cell 的所有 component/voxel。
+  // 以当前 cell 的 CCL 采样格点为基准，只查询 2D 9 个或 3D 27 个固定地址。
+  Position projected_pos = pos;
+  if (config_.use_2d_grids_) projected_pos.z() = 1.0;
+  const Position bbox_min = uniform_grid_[cell_id].bbox_min_;
+  const VoxelIndex bbox_min_idx = map_server_->getTSDF()->positionToIndex(bbox_min);
+  const VoxelIndex raw_idx = map_server_->getTSDF()->positionToIndex(projected_pos);
+  const VoxelIndex local_idx = raw_idx - bbox_min_idx;
+  VoxelIndex base_idx;
+  base_idx.x() = static_cast<int>(std::floor(
+      static_cast<double>(local_idx.x()) / config_.ccl_step_)) * config_.ccl_step_ +
+      bbox_min_idx.x();
+  base_idx.y() = static_cast<int>(std::floor(
+      static_cast<double>(local_idx.y()) / config_.ccl_step_)) * config_.ccl_step_ +
+      bbox_min_idx.y();
+  base_idx.z() = config_.use_2d_grids_
+                     ? map_server_->getTSDF()->positionToIndex(
+                           Position(projected_pos.x(), projected_pos.y(), 1.0)).z()
+                     : static_cast<int>(std::floor(
+                           static_cast<double>(local_idx.z()) / config_.ccl_step_)) *
+                           config_.ccl_step_ + bbox_min_idx.z();
+
+  // 固定探针的偏移顺序只生成一次。旧实现对每个 support point 都分配、填充、
+  // 排序一个 9/27 元素 vector，会在 Frontier 较多时产生不必要的高频小对象开销。
+  const auto build_offsets = [](const int z_begin, const int z_end) {
+    std::vector<VoxelIndex> result;
+    for (int dz = z_begin; dz <= z_end; ++dz)
+      for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+          result.emplace_back(dx, dy, dz);
+    std::sort(result.begin(), result.end(), [](const VoxelIndex &a, const VoxelIndex &b) {
+      if (a.squaredNorm() != b.squaredNorm()) return a.squaredNorm() < b.squaredNorm();
+      if (a.x() != b.x()) return a.x() < b.x();
+      if (a.y() != b.y()) return a.y() < b.y();
+      return a.z() < b.z();
+    });
+    return result;
+  };
+  static const std::vector<VoxelIndex> offsets_2d = build_offsets(0, 0);
+  static const std::vector<VoxelIndex> offsets_3d = build_offsets(-1, 1);
+  const std::vector<VoxelIndex> &offsets =
+      config_.use_2d_grids_ ? offsets_2d : offsets_3d;
+
+  for (const auto &offset : offsets) {
+    const VoxelIndex probe_idx = base_idx + offset * config_.ccl_step_;
+    if (!map_server_->getOccupancyGrid()->isInMap(probe_idx)) continue;
+    const Position candidate_pos = map_server_->getTSDF()->indexToPosition(probe_idx);
+    const int candidate_cell = positionToGridCellId(candidate_pos);
+    if (candidate_cell < 0 || candidate_cell >= static_cast<int>(uniform_grid_.size())) continue;
+
+    // 跨 HGrid cell 时，各 cell 的局部 CCL 采样原点可能相差奇数个 voxel；
+    // 因此把 probe 再投影到 candidate cell 自己的采样格点，仍保持固定查询次数。
+    Position candidate_bbox_min = uniform_grid_[candidate_cell].bbox_min_;
+    if (config_.use_2d_grids_) candidate_bbox_min.z() = 1.0;
+    const VoxelIndex candidate_bbox_min_idx =
+        map_server_->getTSDF()->positionToIndex(candidate_bbox_min);
+    const VoxelIndex candidate_local_idx = probe_idx - candidate_bbox_min_idx;
+    VoxelIndex candidate_sample_idx;
+    candidate_sample_idx.x() = static_cast<int>(std::floor(
+        static_cast<double>(candidate_local_idx.x()) / config_.ccl_step_)) *
+        config_.ccl_step_ + candidate_bbox_min_idx.x();
+    candidate_sample_idx.y() = static_cast<int>(std::floor(
+        static_cast<double>(candidate_local_idx.y()) / config_.ccl_step_)) *
+        config_.ccl_step_ + candidate_bbox_min_idx.y();
+    candidate_sample_idx.z() = config_.use_2d_grids_
+                                   ? candidate_bbox_min_idx.z()
+                                   : static_cast<int>(std::floor(
+                                         static_cast<double>(candidate_local_idx.z()) /
+                                         config_.ccl_step_)) * config_.ccl_step_ +
+                                         candidate_bbox_min_idx.z();
+    if (!map_server_->getOccupancyGrid()->isInMap(candidate_sample_idx)) continue;
+    if (map_server_->getOccupancy(candidate_sample_idx) !=
+        voxel_mapping::OccupancyType::UNKNOWN)
+      continue;
+    const int address = map_server_->getTSDF()->indexToAddress(candidate_sample_idx);
+
+    int nearby_node_id = -1;
+    if (findUnknownNodeBySampleAddress(candidate_cell, address, nearby_node_id)) {
+      node_id = nearby_node_id;
+      mapping_status = FURHUnknownMappingStatus::NEARBY_NODE;
+      return true;
+    }
+    if (findFilteredUnknownBySampleAddress(
+            candidate_cell, address, filtered_component_key,
+            filtered_sample_count, filtered_touches_cell_boundary)) {
+      mapping_status = FURHUnknownMappingStatus::FILTERED_COMPONENT;
+      return false;
+    }
+  }
+
+  mapping_status = FURHUnknownMappingStatus::SUBGRID_RESIDUAL;
+  return false;
+}
+
+void UniformGrid::buildFrontierUnknownTopology(
+    const std::vector<std::vector<Position>> &support_points,
+    FrontierUnknownTopology &topology) {
+  topology = FrontierUnknownTopology();
+  const int frontier_num = static_cast<int>(support_points.size());
+  topology.frontier_to_territory.assign(frontier_num, -1);
+  topology.frontier_seed_counts.assign(frontier_num, 0);
+  topology.frontier_exact_seed_counts.assign(frontier_num, 0);
+  topology.frontier_nearby_seed_counts.assign(frontier_num, 0);
+  topology.frontier_mapping_status.assign(
+      frontier_num, FURHUnknownMappingStatus::NO_UNKNOWN_SUPPORT);
+  topology.frontier_filtered_component_counts.assign(frontier_num, 0);
+  topology.frontier_filtered_sample_counts.assign(frontier_num, 0);
+  topology.frontier_filtered_touches_cell_boundary.assign(frontier_num, false);
+  topology.frontier_filtered_residual.assign(frontier_num, false);
+  topology.frontier_subgrid_residual.assign(frontier_num, false);
+  if (frontier_num == 0) return;
+
+  std::vector<std::vector<int>> frontier_seed_nodes(frontier_num);
+  for (int fid = 0; fid < frontier_num; ++fid) {
+    std::unordered_set<int> unique_nodes;
+    std::unordered_set<int> exact_nodes;
+    std::unordered_set<int> nearby_nodes;
+    std::unordered_map<uint64_t, std::pair<int, bool>> filtered_components;
+    bool saw_invalid_cell = false;
+    bool saw_subgrid_residual = false;
+    for (const auto &point : support_points[fid]) {
+      int cell_id = -1;
+      int node_id = -1;
+      uint64_t filtered_component_key = 0;
+      int filtered_sample_count = 0;
+      bool filtered_touches_cell_boundary = false;
+      FURHUnknownMappingStatus mapping_status =
+          FURHUnknownMappingStatus::NO_UNKNOWN_SUPPORT;
+      if (positionToUnknownNodeId(
+              point, cell_id, node_id, mapping_status,
+              filtered_component_key, filtered_sample_count,
+              filtered_touches_cell_boundary)) {
+        unique_nodes.insert(node_id);
+        if (mapping_status == FURHUnknownMappingStatus::EXACT_NODE)
+          exact_nodes.insert(node_id);
+        else if (mapping_status == FURHUnknownMappingStatus::NEARBY_NODE)
+          nearby_nodes.insert(node_id);
+      } else if (mapping_status == FURHUnknownMappingStatus::FILTERED_COMPONENT) {
+        filtered_components[filtered_component_key] =
+            std::make_pair(filtered_sample_count, filtered_touches_cell_boundary);
+      } else if (mapping_status == FURHUnknownMappingStatus::INVALID_CELL) {
+        saw_invalid_cell = true;
+      } else if (mapping_status == FURHUnknownMappingStatus::SUBGRID_RESIDUAL) {
+        saw_subgrid_residual = true;
+      }
+    }
+    frontier_seed_nodes[fid].assign(unique_nodes.begin(), unique_nodes.end());
+    std::sort(frontier_seed_nodes[fid].begin(), frontier_seed_nodes[fid].end());
+    topology.frontier_seed_counts[fid] = static_cast<int>(frontier_seed_nodes[fid].size());
+    topology.frontier_exact_seed_counts[fid] = static_cast<int>(exact_nodes.size());
+    topology.frontier_nearby_seed_counts[fid] = static_cast<int>(nearby_nodes.size());
+    topology.frontier_filtered_component_counts[fid] =
+        static_cast<int>(filtered_components.size());
+    for (const auto &item : filtered_components) {
+      topology.frontier_filtered_sample_counts[fid] += item.second.first;
+      topology.frontier_filtered_touches_cell_boundary[fid] =
+          topology.frontier_filtered_touches_cell_boundary[fid] || item.second.second;
+    }
+    topology.frontier_filtered_residual[fid] =
+        frontier_seed_nodes[fid].empty() && !filtered_components.empty() &&
+        !topology.frontier_filtered_touches_cell_boundary[fid];
+    topology.frontier_subgrid_residual[fid] =
+        frontier_seed_nodes[fid].empty() &&
+        ((saw_subgrid_residual && filtered_components.empty()) ||
+         (!filtered_components.empty() &&
+          topology.frontier_filtered_touches_cell_boundary[fid]));
+    if (!exact_nodes.empty())
+      topology.frontier_mapping_status[fid] = FURHUnknownMappingStatus::EXACT_NODE;
+    else if (!nearby_nodes.empty())
+      topology.frontier_mapping_status[fid] = FURHUnknownMappingStatus::NEARBY_NODE;
+    else if (!filtered_components.empty())
+      topology.frontier_mapping_status[fid] = FURHUnknownMappingStatus::FILTERED_COMPONENT;
+    else if (topology.frontier_subgrid_residual[fid])
+      topology.frontier_mapping_status[fid] = FURHUnknownMappingStatus::SUBGRID_RESIDUAL;
+    else if (saw_invalid_cell)
+      topology.frontier_mapping_status[fid] = FURHUnknownMappingStatus::INVALID_CELL;
+    else
+      topology.frontier_mapping_status[fid] = FURHUnknownMappingStatus::NO_UNKNOWN_SUPPORT;
+  }
+
+  // FU-RH v1.5: Aggregate frontiers by the complete transitive connectivity
+  // of the UNKNOWN graph.  Sharing the same seed node is no longer required:
+  // F1-U2-U3-...-Up-F2 belongs to one object whenever all U nodes are joined
+  // by valid UNKNOWN edges.
+  std::unordered_map<int, int> component_by_node;
+  std::vector<std::vector<int>> component_nodes;
+  connectivity_graph_->computeUnknownConnectedComponents(
+      component_by_node, component_nodes);
+
+  std::unordered_map<int, int> component_to_object;
+  for (int fid = 0; fid < frontier_num; ++fid) {
+    std::set<int> owner_components;
+    for (const int node_id : frontier_seed_nodes[fid]) {
+      const auto owner_it = component_by_node.find(node_id);
+      if (owner_it != component_by_node.end())
+        owner_components.insert(owner_it->second);
+    }
+
+    // A refreshed frontier should touch one current UNKNOWN component.  No
+    // owner means a filtered/sub-cell residual and is handled as a singleton
+    // object by ExplorationManager.  Multiple owners indicate a snapshot or
+    // discretization inconsistency; keeping it singleton is safer than
+    // incorrectly merging two disconnected unknown regions.
+    if (owner_components.size() != 1) {
+      if (owner_components.size() > 1) {
+        topology.frontier_subgrid_residual[fid] = true;
+        topology.frontier_mapping_status[fid] =
+            FURHUnknownMappingStatus::SUBGRID_RESIDUAL;
+      }
+      continue;
+    }
+
+    const int graph_component = *owner_components.begin();
+    auto object_it = component_to_object.find(graph_component);
+    int object_id = -1;
+    if (object_it == component_to_object.end()) {
+      object_id = static_cast<int>(topology.territories.size());
+      component_to_object[graph_component] = object_id;
+      topology.territories.emplace_back();
+      topology.territories.back().unknown_node_count =
+          graph_component >= 0 &&
+                  graph_component < static_cast<int>(component_nodes.size())
+              ? static_cast<int>(component_nodes[graph_component].size())
+              : 0;
+    } else {
+      object_id = object_it->second;
+    }
+
+    topology.frontier_to_territory[fid] = object_id;
+    topology.territories[object_id].member_frontiers.push_back(fid);
+  }
+
+  // v1.5 deliberately stops here.  N/P/A, portal clustering and multi-source
+  // Voronoi partitioning are not decision inputs in object routing.
+  return;
+
 }
 
 void UniformGrid::getGridCellIdsInBBox(const Position &bbox_min, const Position &bbox_max,
@@ -1222,6 +1595,8 @@ void UniformGrid::getCCLCenters(const int &cell_id, std::vector<Position> &cente
   centers_unknown.clear();
   ccl_voxels_addr_[cell_id].clear();
   ccl_voxels_color_[cell_id].clear();
+  filtered_unknown_components_[cell_id].clear();
+  filtered_unknown_component_by_address_[cell_id].clear();
 
   // double height = 1.0;
   Position bbox_min = uniform_grid_[cell_id].bbox_min_;
@@ -1245,7 +1620,9 @@ void UniformGrid::getCCLCenters(const int &cell_id, std::vector<Position> &cente
   int freeSpaces = 0;
   int label = 1;
   // int index_z = bbox_min_idx.z();
-  int min_unknown_num = size_x * size_y * size_z / pow(step, 3) * 0.1;
+  const int min_unknown_num = std::max(
+      1, static_cast<int>(size_x * size_y * size_z / pow(step, 3) *
+                          config_.min_unknown_num_scale_));
   // cout << "min_unknown_num: " << min_unknown_num << endl;
 
   int free_unknown_state = -1; // 0: free, 1: unknown
@@ -1288,6 +1665,7 @@ void UniformGrid::getCCLCenters(const int &cell_id, std::vector<Position> &cente
         VoxelIndex start_idx =
             VoxelIndex(x + bbox_min_idx.x(), y + bbox_min_idx.y(), z + bbox_min_idx.z());
         if (labels[index] == 0 && (isFreeInflated(start_idx) || isUnknown(start_idx))) {
+          const int component_state = free_unknown_state;
           std::stack<int> stack;
           stack.push(index);
           labels[index] = label;
@@ -1300,6 +1678,7 @@ void UniformGrid::getCCLCenters(const int &cell_id, std::vector<Position> &cente
 
           std::unordered_set<int> voxel_addrs;
           Eigen::Vector3d voxel_color = Eigen::Vector3d::Random();
+          bool touches_cell_boundary = false;
 
           while (!stack.empty()) {
             num_voxels++;
@@ -1312,6 +1691,10 @@ void UniformGrid::getCCLCenters(const int &cell_id, std::vector<Position> &cente
             int currZ = currIndex / (size_x * size_y);
             int currY = (currIndex - currZ * size_x * size_y) / size_x;
             int currX = currIndex - currZ * size_x * size_y - currY * size_x;
+            if (currX == 0 || currY == 0 || currZ == 0 ||
+                currX + step >= size_x || currY + step >= size_y ||
+                currZ + step >= size_z)
+              touches_cell_boundary = true;
             VoxelIndex curr_voxel_idx = VoxelIndex(
                 currX + bbox_min_idx.x(), currY + bbox_min_idx.y(), currZ + bbox_min_idx.z());
             int curr_voxel_addr = map_server_->getTSDF()->indexToAddress(curr_voxel_idx);
@@ -1414,13 +1797,16 @@ void UniformGrid::getCCLCenters(const int &cell_id, std::vector<Position> &cente
           //          X_avg * map_server_->getResolution() + bbox_min.x(),
           //          Y_avg * map_server_->getResolution() + bbox_min.y(), height);
 
-          // Remove small free subspaces (treated as noise)
-          if (num_voxels < 10)
+          // 原 HGrid 过滤条件保持不变；UNKNOWN 被过滤前保存到轻量旁路索引，
+          // 但不创建 Connectivity Graph 节点。
+          const bool filtered_by_min_component = num_voxels < 10;
+          const bool filtered_by_unknown_scale =
+              component_state == 1 && num_voxels < min_unknown_num;
+          if (filtered_by_min_component || filtered_by_unknown_scale) {
+            if (component_state == 1)
+              saveFilteredUnknownComponent(
+                  cell_id, voxel_addrs, num_voxels, touches_cell_boundary);
             continue;
-
-          if (free_unknown_state == 1) {
-            if (num_voxels < min_unknown_num)
-              continue;
           }
 
           ccl_voxels_addr_[cell_id].push_back(voxel_addrs);
@@ -1534,6 +1920,8 @@ void UniformGrid::getCCLCenters2D(const int &cell_id, std::vector<Position> &cen
   centers_unknown.clear();
   ccl_voxels_addr_[cell_id].clear();
   ccl_voxels_color_[cell_id].clear();
+  filtered_unknown_components_[cell_id].clear();
+  filtered_unknown_component_by_address_[cell_id].clear();
 
   double height = 1.0;
   Position bbox_min = uniform_grid_[cell_id].bbox_min_;
@@ -1553,6 +1941,9 @@ void UniformGrid::getCCLCenters2D(const int &cell_id, std::vector<Position> &cen
   // cout << "size_y: " << size_y << endl;
   std::vector<int> labels(size_x * size_y, 0);
   int step = config_.ccl_step_;
+  const int min_unknown_num = std::max(
+      1, static_cast<int>(size_x * size_y / pow(step, 2) *
+                          config_.min_unknown_num_scale_));
   int freeSpaces = 0;
   int label = 1;
   int index_z = bbox_min_idx.z();
@@ -1586,6 +1977,7 @@ void UniformGrid::getCCLCenters2D(const int &cell_id, std::vector<Position> &cen
       if (labels[index] == 0 &&
           (isFree(VoxelIndex(x + bbox_min_idx.x(), y + bbox_min_idx.y(), index_z)) ||
            isUnknown(VoxelIndex(x + bbox_min_idx.x(), y + bbox_min_idx.y(), index_z)))) {
+        const int component_state = free_unknown_state;
         std::stack<int> stack;
         stack.push(index);
         labels[index] = label;
@@ -1595,6 +1987,7 @@ void UniformGrid::getCCLCenters2D(const int &cell_id, std::vector<Position> &cen
         double Y_avg = 0.0;
 
         std::unordered_set<int> voxel_addrs;
+        bool touches_cell_boundary = false;
 
         while (!stack.empty()) {
           num_voxels++;
@@ -1603,6 +1996,9 @@ void UniformGrid::getCCLCenters2D(const int &cell_id, std::vector<Position> &cen
 
           int currY = currIndex / size_x;
           int currX = currIndex - currY * size_x;
+          if (currX == 0 || currY == 0 ||
+              currX + step >= size_x || currY + step >= size_y)
+            touches_cell_boundary = true;
           int curr_voxel_addr = map_server_->getTSDF()->indexToAddress(
               VoxelIndex(currX + bbox_min_idx.x(), currY + bbox_min_idx.y(), index_z));
           voxel_addrs.insert(curr_voxel_addr);
@@ -1684,11 +2080,15 @@ void UniformGrid::getCCLCenters2D(const int &cell_id, std::vector<Position> &cen
         //          X_avg * map_server_->getResolution() + bbox_min.x(),
         //          Y_avg * map_server_->getResolution() + bbox_min.y(), height);
 
-        if (num_voxels < 10)
+        const bool filtered_by_min_component = num_voxels < 10;
+        const bool filtered_by_unknown_scale =
+            component_state == 1 && num_voxels < min_unknown_num;
+        if (filtered_by_min_component || filtered_by_unknown_scale) {
+          if (component_state == 1)
+            saveFilteredUnknownComponent(
+                cell_id, voxel_addrs, num_voxels, touches_cell_boundary);
           continue;
-
-        if (free_unknown_state == 1 && num_voxels < 0.1 * size_x * size_y / pow(step, 2))
-          continue;
+        }
 
         ccl_voxels_addr_[cell_id].push_back(voxel_addrs);
         Eigen::Vector3d voxel_color_free =
@@ -2527,6 +2927,7 @@ HierarchicalGrid::HierarchicalGrid(ros::NodeHandle &nh, voxel_mapping::MapServer
         std::round(ug_config.cell_size_.z() / ug_config.map_resolution_);
     ug_config.min_unknown_num_ =
         config_.min_unknown_num_scale_ * ug_config.num_voxels_per_cell_.prod();
+    ug_config.min_unknown_num_scale_ = config_.min_unknown_num_scale_;
     ug_config.unknown_penalty_factor_ = config_.unknown_penalty_factor_;
     ug_config.hybrid_search_radius_ = config_.hybrid_search_radius_;
     ug_config.ccl_step_ = config_.ccl_step_;
@@ -2581,6 +2982,28 @@ void HierarchicalGrid::updateHierarchicalGridFrontierInfo(const Position &update
   publishGridsLayer();
   publishGridsConnectivityGraphLayer();
   publishActiveFreeAndUnknownCenters();
+}
+
+void HierarchicalGrid::buildFrontierUnknownTopology(
+    const int &level,
+    const std::vector<std::vector<Position>> &support_points,
+    FrontierUnknownTopology &topology) {
+  if (level < 0 || level >= static_cast<int>(uniform_grids_.size())) {
+    topology = FrontierUnknownTopology();
+    topology.frontier_to_territory.assign(support_points.size(), -1);
+    topology.frontier_seed_counts.assign(support_points.size(), 0);
+    topology.frontier_exact_seed_counts.assign(support_points.size(), 0);
+    topology.frontier_nearby_seed_counts.assign(support_points.size(), 0);
+    topology.frontier_mapping_status.assign(
+        support_points.size(), FURHUnknownMappingStatus::INVALID_CELL);
+    topology.frontier_filtered_component_counts.assign(support_points.size(), 0);
+    topology.frontier_filtered_sample_counts.assign(support_points.size(), 0);
+    topology.frontier_filtered_touches_cell_boundary.assign(support_points.size(), false);
+    topology.frontier_filtered_residual.assign(support_points.size(), false);
+    topology.frontier_subgrid_residual.assign(support_points.size(), false);
+    return;
+  }
+  uniform_grids_[level].buildFrontierUnknownTopology(support_points, topology);
 }
 
 void HierarchicalGrid::calculateCostMatrix2(
